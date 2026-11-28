@@ -319,10 +319,18 @@ test('batch cancellation and fatal errors do not hide warnings already collected
     await libraryAction('download', [1, 2, 3]);
     assert.deepEqual(visited, [1, 2]);
     assert.equal(notices.length, 1);
-    assert.ok(notices[0].includes('Book 1: chapter failed'));
+    assert.ok(notices[0].includes(t('Avisos do download: {v0}', { v0: 'Book 1: chapter failed' })));
+    assert.ok(!notices[0].includes(t('Downloads concluídos.')));
     assert.ok(notices[0].includes(mode === 'cancel'
       ? t('Downloads interrompidos após o capítulo atual.')
       : t(userMessageForError(Error('ENOSPC')))));
     assert.equal(downloading.current, false);
+  }
+});
+
+test('download warning summary has a translation in every supported locale', () => {
+  for (const [locale] of languages) {
+    assert.ok(messages['Avisos do download: {v0}']?.[locale]);
+    assert.ok(t('Avisos do download: {v0}', { v0: 'fixture' }, locale).includes('fixture'));
   }
 });

@@ -194,18 +194,17 @@ export function createDownloadActions({
           failures.push(`${chapter.name}: ${translateMessage(userMessageForError(error))}`);
         }
       }
-      if (!preserveCancellation)
-        setNotice(
-          failures.length
-            ? (cancelDownload.current
-                ? translateMessage('Downloads interrompidos após o capítulo atual.') + ' '
-                : '') + translateMessage('Download concluído com avisos: {v0}', {
-                v0: failures.join('; '),
-              })
-            : cancelDownload.current
-              ? translateMessage('Downloads interrompidos após o capítulo atual.')
-              : translateMessage('Downloads concluídos.'),
-        );
+      if (!preserveCancellation) {
+        const interrupted = cancelDownload.current;
+        const warnings = failures.length
+          ? translateMessage(interrupted ? 'Avisos do download: {v0}' : 'Download concluído com avisos: {v0}', {
+              v0: failures.join('; '),
+            })
+          : '';
+        setNotice(interrupted
+          ? [translateMessage('Downloads interrompidos após o capítulo atual.'), warnings].filter(Boolean).join(' ')
+          : warnings || translateMessage('Downloads concluídos.'));
+      }
       return { attempted, failures };
     } finally {
       setDownloadProgress(null);

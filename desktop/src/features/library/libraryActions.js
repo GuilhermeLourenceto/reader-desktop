@@ -87,7 +87,7 @@ export function createLibraryActions({
         }
         const interrupted = cancelDownload.current;
         const warnings = failures.length
-          ? translateMessage('Download concluído com avisos: {v0}', { v0: failures.join('; ') })
+          ? translateMessage(interrupted ? 'Avisos do download: {v0}' : 'Download concluído com avisos: {v0}', { v0: failures.join('; ') })
           : '';
         setNotice(interrupted
           ? [translateMessage('Downloads interrompidos após o capítulo atual.'), warnings].filter(Boolean).join(' ')
@@ -101,7 +101,7 @@ export function createLibraryActions({
         }).catch(() => {});
         const message = translateMessage(userMessageForError(error));
         setNotice(failures.length
-          ? message + ' ' + translateMessage('Download concluído com avisos: {v0}', { v0: failures.join('; ') })
+          ? message + ' ' + translateMessage('Avisos do download: {v0}', { v0: failures.join('; ') })
           : message);
       } finally {
         downloading.current = false;

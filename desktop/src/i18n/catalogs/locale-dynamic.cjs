@@ -26,4 +26,5 @@ Paleta {v0}|Palette {v0}|Paleta {v0}|Palette {v0}|Palette {v0}|Tavolozza {v0}|П
 Atualizações de {v0}|Updates for {v0}|Actualizaciones de {v0}|Mises à jour de {v0}|Aktualisierungen für {v0}|Aggiornamenti di {v0}|Обновления: {v0}|{v0}の更新|{v0} 업데이트|{v0}的更新
 Expandir capítulos: {v0}|Expand chapters: {v0}|Expandir capítulos: {v0}|Développer les chapitres : {v0}|Kapitel aufklappen: {v0}|Espandi capitoli: {v0}|Развернуть главы: {v0}|章を展開：{v0}|장 펼치기: {v0}|展开章节：{v0}
 {v0} de {v1} imagens|{v0} of {v1} images|{v0} de {v1} imágenes|{v0} images sur {v1}|{v0} von {v1} Bildern|{v0} di {v1} immagini|{v0} из {v1} изображений|画像 {v0}/{v1}|이미지 {v0}/{v1}개|图片 {v0}/{v1}
+Avisos do download: {v0}|Download warnings: {v0}|Avisos de descarga: {v0}|Avertissements de téléchargement : {v0}|Downloadwarnungen: {v0}|Avvisi di download: {v0}|Предупреждения при загрузке: {v0}|ダウンロードの警告：{v0}|다운로드 경고: {v0}|下载警告：{v0}
 `;
