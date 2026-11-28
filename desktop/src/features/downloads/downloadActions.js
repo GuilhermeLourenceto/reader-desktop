@@ -43,11 +43,13 @@ export function createDownloadActions({
         (!chapter.isDownloaded || chapter.desktopAssetsCached === false),
     );
     if (!chapters.length) {
-      setNotice(translateMessage('Nenhum capítulo pendente de download nesta seleção.'));
-      return;
+      if (!preserveCancellation)
+        setNotice(translateMessage('Nenhum capítulo pendente de download nesta seleção.'));
+      return { attempted: 0, failures: [] };
     }
     if (!preserveCancellation) cancelDownload.current = false;
     const failures = [];
+    let attempted = 0;
     try {
       setDownloadProgress({
         novelId: book.id,
@@ -61,6 +63,7 @@ export function createDownloadActions({
       for (let index = 0; index < chapters.length; index++) {
         if (cancelDownload.current) break;
         const chapter = chapters[index];
+        attempted++;
         setDownloadProgress({
           novelId: book.id,
           chapterId: chapter.id,
@@ -191,15 +194,19 @@ export function createDownloadActions({
           failures.push(`${chapter.name}: ${translateMessage(userMessageForError(error))}`);
         }
       }
-      setNotice(
-        failures.length
-          ? translateMessage('Download concluído com avisos: {v0}', {
-              v0: failures.join('; '),
-            })
-          : cancelDownload.current
-            ? translateMessage('Downloads interrompidos após o capítulo atual.')
-            : translateMessage('Downloads concluídos.'),
-      );
+      if (!preserveCancellation)
+        setNotice(
+          failures.length
+            ? (cancelDownload.current
+                ? translateMessage('Downloads interrompidos após o capítulo atual.') + ' '
+                : '') + translateMessage('Download concluído com avisos: {v0}', {
+                v0: failures.join('; '),
+              })
+            : cancelDownload.current
+              ? translateMessage('Downloads interrompidos após o capítulo atual.')
+              : translateMessage('Downloads concluídos.'),
+        );
+      return { attempted, failures };
     } finally {
       setDownloadProgress(null);
     }

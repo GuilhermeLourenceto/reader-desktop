@@ -65,10 +65,12 @@ export function createLibraryActions({
       }
       downloading.current = true;
       cancelDownload.current = false;
+      const failures = [];
+      let attempted = 0;
       try {
         for (const book of books) {
           if (cancelDownload.current) break;
-          await downloadChapters(
+          const result = await downloadChapters(
             book,
             book.chapters
               .filter(
@@ -79,13 +81,28 @@ export function createLibraryActions({
               .map((chapter) => chapter.id),
             true,
           );
+          attempted += result.attempted;
+          for (const failure of result.failures)
+            failures.push(`${book.name}: ${failure}`);
         }
+        const interrupted = cancelDownload.current;
+        const warnings = failures.length
+          ? translateMessage('Download concluído com avisos: {v0}', { v0: failures.join('; ') })
+          : '';
+        setNotice(interrupted
+          ? [translateMessage('Downloads interrompidos após o capítulo atual.'), warnings].filter(Boolean).join(' ')
+          : warnings || translateMessage(attempted
+            ? 'Downloads concluídos.'
+            : 'Nenhum capítulo pendente de download nesta seleção.'));
       } catch (error) {
         void window.desktop.diagnostics.report({
           level: 'error', code: 'RDR-DOWNLOAD-FAILED', operation: 'reader',
           message: errorText(error),
         }).catch(() => {});
-        setNotice(translateMessage(userMessageForError(error)));
+        const message = translateMessage(userMessageForError(error));
+        setNotice(failures.length
+          ? message + ' ' + translateMessage('Download concluído com avisos: {v0}', { v0: failures.join('; ') })
+          : message);
       } finally {
         downloading.current = false;
       }

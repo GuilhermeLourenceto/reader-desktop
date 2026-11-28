@@ -249,3 +249,80 @@ test('bookmark and download changes preserve pending reader progress, explicit u
     clearTimeout(originalTimer);
   }
 });
+
+test('multi-book downloads retain warnings from earlier books and report only one final result', async () => {
+  setLocale('en');
+  const notices = [], patches = [];
+  const books = [
+    { id: 1, pluginId: 'fixture', name: 'First', inLibrary: true,
+      chapters: [{ id: 11, path: '/broken', name: 'Broken' }] },
+    { id: 2, pluginId: 'fixture', name: 'Second', inLibrary: true,
+      chapters: [{ id: 22, path: '/good', name: 'Good' }] },
+    { id: 3, pluginId: 'fixture', name: 'Already saved', inLibrary: true,
+      chapters: [{ id: 33, isDownloaded: true, desktopAssetsCached: true }] },
+  ];
+  const downloading = ref(false), cancelDownload = ref(false);
+  const setNotice = value => notices.push(value);
+  const html = '<p>Content</p>';
+  class Parser {
+    parseFromString() {
+      return { body: { textContent: 'Content', innerHTML: html },
+        querySelectorAll: () => [], querySelector: () => null };
+    }
+  }
+  const globals = { DOMParser: Parser, window: { desktop: {
+    file: async () => undefined, diagnostics: diag(),
+  } } };
+  const { downloadChapters } = loadFeature('downloads/downloadActions.js', {
+    '../../sourceClient': { loadPlugin: async () => ({}), fetchChapter: async (_id, chapterPath) => {
+      if (chapterPath === '/broken') throw Error('ENOTFOUND');
+      return html;
+    } },
+  }, globals).createDownloadActions({
+    downloading, cancelDownload, setNotice, setDownloadProgress: () => {},
+    changeChapterRows: (...args) => patches.push(args),
+  });
+  const { libraryAction } = loadFeature('library/libraryActions.js', {}, globals).createLibraryActions({
+    current: ref({ novels: books }), downloading, cancelDownload, setNotice, downloadChapters,
+  });
+  await libraryAction('download', [1, 2, 3]);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0], t('Download concluído com avisos: {v0}', {
+    v0: 'First: Broken: ' + t(userMessageForError(Error('ENOTFOUND'))),
+  }));
+  assert.deepEqual(patches, [[2, [22], { isDownloaded: true, desktopAssetsCached: true }]]);
+  assert.equal(downloading.current, false);
+  notices.length = 0;
+  await libraryAction('download', [3]);
+  assert.deepEqual(notices, [t('Nenhum capítulo pendente de download nesta seleção.')]);
+});
+
+test('batch cancellation and fatal errors do not hide warnings already collected', async () => {
+  setLocale('en');
+  const books = [1, 2, 3].map(id => ({ id, name: 'Book ' + id, inLibrary: true, chapters: [{ id }] }));
+  for (const mode of ['cancel', 'fatal']) {
+    const notices = [], visited = [];
+    const downloading = ref(false), cancelDownload = ref(false);
+    const { libraryAction } = loadFeature('library/libraryActions.js', {}, {
+      window: { desktop: { diagnostics: diag() } },
+    }).createLibraryActions({
+      current: ref({ novels: books }), downloading, cancelDownload,
+      setNotice: value => notices.push(value),
+      downloadChapters: async book => {
+        visited.push(book.id);
+        if (book.id === 1) return { attempted: 1, failures: ['chapter failed'] };
+        if (mode === 'fatal') throw Error('ENOSPC');
+        cancelDownload.current = true;
+        return { attempted: 1, failures: [] };
+      },
+    });
+    await libraryAction('download', [1, 2, 3]);
+    assert.deepEqual(visited, [1, 2]);
+    assert.equal(notices.length, 1);
+    assert.ok(notices[0].includes('Book 1: chapter failed'));
+    assert.ok(notices[0].includes(mode === 'cancel'
+      ? t('Downloads interrompidos após o capítulo atual.')
+      : t(userMessageForError(Error('ENOSPC')))));
+    assert.equal(downloading.current, false);
+  }
+});
