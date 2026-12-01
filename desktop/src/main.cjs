@@ -518,9 +518,10 @@ app
       if (action === 'removeTree') {
         if (!/^Novels\/[^/]+\/\d+\/\d+$/.test(name))
           throw new Error('Pasta de capítulo inválida');
+        const keys = Object.keys(state.files).filter(key => key.startsWith(name + '/'));
+        if (!keys.length) return;
         const files = { ...state.files };
-        for (const key of Object.keys(files))
-          if (key.startsWith(name + '/')) delete files[key];
+        for (const key of keys) delete files[key];
         commit({ ...state, files });
         return;
       }
@@ -531,25 +532,35 @@ app
           throw new Error('Arquivo não encontrado');
         return diskFiles.read(state.files[name]).toString('utf8');
       }
-      const files = { ...state.files };
+      let reference;
       if (
         (action === 'write' ||
           (action === 'writeChapter' && /^Novels\/[^/]+\/\d+\/\d+\/index\.html$/.test(name))) &&
         typeof content === 'string' &&
         content.length < 20 * 1024 * 1024
       ) {
-        files[name] = diskFiles.write(Buffer.from(content));
-        if (action === 'writeChapter') diskFiles.retireChapterImages(files, name, content);
-      }
-      else if (
+        reference = diskFiles.write(Buffer.from(content));
+      } else if (
         action === 'writeBase64' &&
         typeof content === 'string' &&
         content.length < 28 * 1024 * 1024 &&
         /^[A-Za-z0-9+/]*={0,2}$/.test(content)
       )
-        files[name] = diskFiles.write(Buffer.from(content, 'base64'));
-      else if (action === 'remove') delete files[name];
-      else throw new Error('Operação inválida');
+        reference = diskFiles.write(Buffer.from(content, 'base64'));
+      else if (action !== 'remove') throw new Error('Operação inválida');
+      // DiskFiles.write has already verified/repaired the blob. A no-op
+      // logical write need not serialize, fsync and copy the entire library.
+      if (action === 'remove' && !Object.hasOwn(state.files, name)) return;
+      if (action !== 'remove' && action !== 'writeChapter' &&
+          state.files[name] === reference) return;
+      const files = { ...state.files };
+      if (action === 'remove') delete files[name];
+      else files[name] = reference;
+      if (action === 'writeChapter') {
+        diskFiles.retireChapterImages(files, name, content);
+        if (state.files[name] === reference &&
+            Object.keys(files).length === Object.keys(state.files).length) return;
+      }
       commit({ ...state, files });
     });
     const sourceSessions = new Map();
@@ -827,8 +838,19 @@ app
         }
       };
       const inspectAssets = (key, files) => {
-        if (!canKeepLocal(key, files[key])) return false;
-        const html = diskFiles.read(files[key]).toString('utf8');
+        // Read and verify the HTML once; retain only its validation result,
+        // never the full HTML or image bytes across a large restore.
+        let html;
+        try {
+          html = diskFiles.read(files[key]).toString('utf8');
+          checkedReferences.set(files[key], true);
+        } catch (error) {
+          if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') {
+            checkedReferences.set(files[key], false);
+            return false;
+          }
+          throw error;
+        }
         const sources = new Set();
         const parser = new HtmlParser({
           onopentag(name, attrs) {
