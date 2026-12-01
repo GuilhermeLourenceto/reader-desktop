@@ -731,3 +731,23 @@ test('repeated valid cached images are verified once without initializing the so
   assert.deepEqual(calls.map(call => call[0]), ['tryRead', 'verify', 'write']);
   assert.deepEqual(patches, [[1, [2], { isDownloaded: true, desktopAssetsCached: true }]]);
 });
+
+test('identical chapter patches do not rerender or schedule another save', () => {
+  const chapter = { id: 2, bookmark: true, isDownloaded: true, desktopAssetsCached: true };
+  const book = { id: 1, chapters: [chapter] };
+  const current = ref({ novels: [book] });
+  let updates = 0;
+  const { changeChapterRows } = loadFeature('library/novelActions.js', {
+    '../../domain/novels.cjs': {},
+  }).createNovelActions({
+    current, pendingProgress: ref(null), progressTimer: ref(null),
+    update: state => { updates++; current.current = state; },
+  });
+  changeChapterRows(1, [2], { bookmark: true, isDownloaded: true, desktopAssetsCached: true });
+  changeChapterRows(1, [999], { bookmark: false });
+  assert.equal(updates, 0);
+  assert.equal(current.current.novels[0], book);
+  changeChapterRows(1, [2], { bookmark: false });
+  assert.equal(updates, 1);
+  assert.equal(current.current.novels[0].chapters[0].bookmark, false);
+});
