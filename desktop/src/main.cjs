@@ -753,12 +753,14 @@ app
     register('cancel-requests', () => requests.cancelAll());
     mainWindow.webContents.on('destroyed', () => requests.cancelAll());
     register('backup', async (input) => {
+      // Save the supplied snapshot before yielding to the file chooser.
+      // A later save or download must not be overwritten by this old input.
+      merge(input);
       const result = await dialog.showSaveDialog(mainWindow, {
         defaultPath: `ReaderDesktop-${new Date().toISOString().slice(0, 10)}.zip`,
         filters: [{ name: 'Backup Reader Desktop', extensions: ['zip'] }],
       });
       if (result.canceled) return false;
-      merge(input);
       const exported = await backupJob({
         action: 'export',
         state,
@@ -811,6 +813,17 @@ app
           const html = diskFiles.read(reference).toString('utf8');
           return diskFiles.write(Buffer.from(rewriteOfflineReferences(html, replacements), 'utf8'));
         },
+        (_name, reference) => {
+          try {
+            diskFiles.read(reference);
+            return true;
+          } catch (error) {
+            // Only a missing/corrupt blob is safe to replace. Permission or
+            // other I/O errors must abort rather than discard local data.
+            if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') return false;
+            throw error;
+          }
+        },
       );
       // A full no-op restore should not rewrite library.json or its recovery
       // copy, reload the UI, or replace a useful before-restore.json.
@@ -825,7 +838,13 @@ app
         // A large Android ZIP may contain gigabytes of offline chapters.
         // If the user cancels, or restoration fails, remove only blobs
         // introduced by this import and not referenced by the current library.
-        await diskFiles.cleanupImported(restored.newBlobHashes, state.files);
+        try {
+          await diskFiles.cleanupImported(restored.newBlobHashes, state.files);
+        } catch (error) {
+          // Cleanup failure must not hide a committed restore from the UI,
+          // which could otherwise continue saving its pre-restore snapshot.
+          report('warning', 'BKP-IMPORT-FAILED', 'restore', error?.message || 'Import cleanup failed');
+        }
       }
     });
     const backupTimer = setInterval(() => void automaticBackup.check(), 5 * 60 * 1000);

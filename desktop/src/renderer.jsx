@@ -138,6 +138,7 @@ function App() {
   const stopUpdates = useRef(false);
   const cancelDownload = useRef(false);
   const downloading = useRef(false);
+  const downloadRevision = useRef(0);
   const browseSession = useRef(null);
   const browseMarker = useRef(null);
   const mainRef = useRef(null);
@@ -387,10 +388,10 @@ function App() {
     current, update, pendingProgress, progressTimer, setNovelId, setView,
   });
   const { deleteDownloads, downloadChapters, startDownloads } = createDownloadActions({
-    downloading, cancelDownload, setNotice, setDownloadProgress, changeChapterRows,
+    downloading, cancelDownload, setNotice, setDownloadProgress, changeChapterRows, downloadRevision,
   });
   const { libraryAction } = createLibraryActions({
-    current, update, downloading, cancelDownload, setNotice, downloadChapters,
+    current, update, downloading, cancelDownload, setNotice, downloadChapters, downloadRevision,
   });
   const saveReaderProgress = (bookId, itemId, percentage) => {
     if (current.current.settings.desktopIncognito) return;
@@ -430,7 +431,7 @@ function App() {
   const { loadChapter } = createChapterActions({
     flushProgress, current, chapterLoadId, setReaderError, setChapterLoading,
     restoringScroll, pendingScroll, setHtml, setNovelId, setChapterId, setView,
-    setReaderRevision, changeNovel, setNotice,
+    setReaderRevision, changeNovel, setNotice, downloading, downloadRevision,
   });
   const onReaderLayout = useCallback(() => {
     const element = readerRef.current;

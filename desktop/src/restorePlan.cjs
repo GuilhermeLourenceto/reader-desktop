@@ -31,7 +31,7 @@ function allocateIds(existing, incoming) {
 }
 
 function planRestore(current, restored, importFiles = files => files,
-  rewriteHtml = (_name, value) => value) {
+  rewriteHtml = (_name, value) => value, canKeepLocal = () => true) {
   const { state: backup, sections } = restored;
   const missing = new Set(restored.missingSections || []);
   const restoreLibrary = sections.library && !missing.has('library');
@@ -39,6 +39,9 @@ function planRestore(current, restored, importFiles = files => files,
   const next = { ...current, files: { ...current.files } };
   const sourceBooks = new Map();
   const sourceIds = new Map();
+  const localChapters = new Map();
+  const replacedHtml = new Set();
+  const differentLocalHtml = new Set();
 
   if (restoreLibrary) {
     const allocateNovel = allocateIds(
@@ -65,6 +68,7 @@ function planRestore(current, restored, importFiles = files => files,
         const old = oldChapters.get(chapter.path);
         const chapterId = old ? old.id : allocateChapter(chapter.id);
         const merged = { ...old, ...chapter, id: chapterId };
+        if (old) localChapters.set(`Novels/${novel.pluginId}/${id}/${chapterId}/index.html`, old);
         if (old?.novelId != null || chapter.novelId != null) merged.novelId = id;
         chapters.push(merged);
         chapterIds.set(chapter.id, chapterId);
@@ -141,6 +145,7 @@ function planRestore(current, restored, importFiles = files => files,
   next.pluginStorage = { ...backup.pluginStorage, ...current.pluginStorage };
 
   const imported = importFiles(backup.files);
+  const candidates = [];
   for (const [name, value] of Object.entries(imported)) {
     if (restorePlugins && name.startsWith('Plugins/')) {
       if (!Object.hasOwn(next.files, name)) next.files[name] = value;
@@ -168,7 +173,19 @@ function planRestore(current, restored, importFiles = files => files,
       translated = newId + '/' + chapterFile[2];
     }
     const target = 'Novels/' + pluginId + '/' + mapping.novelId + '/' + translated;
-    if (Object.hasOwn(next.files, target)) continue;
+    candidates.push({ name, value, target, mapping, chapterFile, pluginId });
+  }
+
+  // Select the HTML revision before its images, regardless of ZIP entry order.
+  for (const { name, value, target, mapping, pluginId } of candidates) {
+    if (!name.endsWith('/index.html')) continue;
+    if (Object.hasOwn(next.files, target)) {
+      if (next.files[target] === value) continue;
+      if (canKeepLocal(target, next.files[target])) {
+        differentLocalHtml.add(target);
+        continue;
+      }
+    }
     let content = value;
     if (name.endsWith('/index.html')) {
       // Build a novel's mapping once, not once per downloaded chapter.
@@ -185,6 +202,18 @@ function planRestore(current, restored, importFiles = files => files,
       if (mapping.replacements.size) content = rewriteHtml(name, value, mapping.replacements);
     }
     next.files[target] = content;
+    replacedHtml.add(target);
+  }
+  for (const { name, value, target, chapterFile } of candidates) {
+    if (name.endsWith('/index.html')) continue;
+    const htmlKey = chapterFile ? target.split('/').slice(0, 4).join('/') + '/index.html' : null;
+    // Numbered image names can refer to different content in different
+    // revisions. Never fill a retained different HTML with imported images.
+    if (differentLocalHtml.has(htmlKey)) continue;
+    // A repaired HTML must use the imported revision's matching assets.
+    if (Object.hasOwn(next.files, target) && !replacedHtml.has(htmlKey) &&
+        (next.files[target] === value || canKeepLocal(target, next.files[target]))) continue;
+    next.files[target] = value;
   }
 
   if (restoreLibrary) {
@@ -202,8 +231,18 @@ function planRestore(current, restored, importFiles = files => files,
         const oldDownloadedKey = novel.pluginId + '/' + novel.id + '/' + chapter.id;
         const downloaded = present && (chapter.isDownloaded === true ||
           oldDownloaded.get(oldDownloadedKey) === true);
-        return chapter.isDownloaded === downloaded
-          ? chapter : { ...chapter, isDownloaded: downloaded };
+        const result = { ...chapter, isDownloaded: downloaded };
+        const local = localChapters.get(key);
+        // Completeness belongs to the HTML actually retained, not the
+        // metadata of another revision. Preserve the legacy absent flag.
+        if (local && present && !replacedHtml.has(key)) {
+          if (Object.hasOwn(local, 'desktopAssetsCached'))
+            result.desktopAssetsCached = local.desktopAssetsCached;
+          else delete result.desktopAssetsCached;
+        } else if (!present && Object.hasOwn(result, 'desktopAssetsCached')) {
+          result.desktopAssetsCached = false;
+        }
+        return result;
       }),
     }));
   }

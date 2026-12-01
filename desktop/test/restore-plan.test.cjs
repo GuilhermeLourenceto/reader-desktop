@@ -431,3 +431,59 @@ test('restore reuses the same remapping table for every HTML of a novel', () => 
   assert.equal(next.files['Novels/site/4/2/index.html'], '<img src="file:///Novels/site/4/2/0.png">');
   assert.equal(next.files['Novels/site/4/1/index.html'], '<img src="file:///Novels/site/4/1/0.png">');
 });
+
+test('restoring a backup does not claim that retained partial HTML has complete assets', () => {
+  const current = oldState();
+  const key = 'Novels/site/4/10/index.html';
+  current.novels[0].chapters[0].desktopAssetsCached = false;
+  const incoming = structuredClone(current);
+  incoming.novels[0].chapters[0].desktopAssetsCached = true;
+  incoming.files[key] = 'different HTML';
+  const { next } = planRestore(current, restore(incoming));
+  assert.equal(next.files[key], current.files[key]);
+  assert.equal(next.novels[0].chapters[0].desktopAssetsCached, false);
+});
+
+test('repairing a corrupt HTML uses the imported matching image even when the ZIP lists it first', () => {
+  const current = oldState();
+  const key = 'Novels/site/4/10/index.html';
+  const image = 'Novels/site/4/10/0.b64.png';
+  current.files[image] = 'old image';
+  current.novels[0].chapters[0].desktopAssetsCached = false;
+  const incoming = structuredClone(current);
+  incoming.files = { [image]: 'new image', [key]: 'healthy HTML' };
+  incoming.novels[0].chapters[0].desktopAssetsCached = true;
+  const { next } = planRestore(current, restore(incoming), x => x, (_name, value) => value,
+    name => name !== key);
+  assert.equal(next.files[key], 'healthy HTML');
+  assert.equal(next.files[image], 'new image');
+  assert.equal(next.novels[0].chapters[0].desktopAssetsCached, true);
+  assert.equal(current.files[image], 'old image');
+});
+
+test('retained complete local assets stay complete on a metadata-only restore', () => {
+  const current = oldState();
+  current.novels[0].chapters[0].desktopAssetsCached = true;
+  const incoming = structuredClone(current);
+  incoming.files = {};
+  incoming.novels[0].chapters[0].isDownloaded = false;
+  incoming.novels[0].chapters[0].desktopAssetsCached = false;
+  const { next } = planRestore(current, restore(incoming));
+  assert.equal(next.novels[0].chapters[0].isDownloaded, true);
+  assert.equal(next.novels[0].chapters[0].desktopAssetsCached, true);
+});
+
+test('different retained HTML never gets numbered images from another revision', () => {
+  const current = oldState();
+  const key = 'Novels/site/4/10/index.html';
+  const image = 'Novels/site/4/10/0.b64.png';
+  current.novels[0].chapters[0].desktopAssetsCached = false;
+  const incoming = structuredClone(current);
+  incoming.files[key] = 'different HTML';
+  incoming.files[image] = 'different revision image';
+  incoming.novels[0].chapters[0].desktopAssetsCached = true;
+  const { next } = planRestore(current, restore(incoming));
+  assert.equal(next.files[key], current.files[key]);
+  assert.equal(Object.hasOwn(next.files, image), false);
+  assert.equal(next.novels[0].chapters[0].desktopAssetsCached, false);
+});
