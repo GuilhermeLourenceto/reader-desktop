@@ -11,13 +11,17 @@ import { INSTALLED_PLUGINS_KEY } from '../../../vendor/lnreader/src/plugins/cons
 export function createChapterActions({
   flushProgress, current, chapterLoadId, setReaderError, setChapterLoading,
   restoringScroll, pendingScroll, setHtml, setNovelId, setChapterId, setView,
-  setReaderRevision, changeNovel, setNotice, downloading,
+  setReaderRevision, changeNovel, setNotice, downloading, downloadRevision,
 }) {
   const loadChapter = async (book, item, force = false) => {
     flushProgress();
     book = current.current.novels.find((value) => value.id === book.id) || book;
     item = book.chapters.find((value) => value.id === item.id) || item;
     const loadId = ++chapterLoadId.current;
+    const revision = downloadRevision?.current;
+    const wasDownloading = Boolean(downloading?.current);
+    const downloadOverlapped = () => wasDownloading || Boolean(downloading?.current) ||
+      downloadRevision?.current !== revision;
     setReaderError(null);
     setChapterLoading(true);
     try {
@@ -52,8 +56,9 @@ export function createChapterActions({
       // Refreshing text online must not replace a working offline revision
       // with HTML that still depends on remote images. Keep that revision
       // until a complete new offline copy can be downloaded.
-      if (force && item.isDownloaded && item.desktopAssetsCached !== false &&
-          document.querySelector('img[src]')) {
+      const hasExternalImages = [...document.querySelectorAll('img[src]')].some(image =>
+        !/^data:/i.test(image.getAttribute('src') || ''));
+      if (force && item.isDownloaded && item.desktopAssetsCached !== false && hasExternalImages) {
         try {
           const old = parseContent(await window.desktop.file('tryRead', fileKey(book, item)));
           preserveCache = true;
@@ -132,7 +137,7 @@ export function createChapterActions({
       let cached = !fetched;
       // Downloads and the reader can run concurrently. Do not replace a
       // download's HTML or its flags with the reader's raw source response.
-      preserveCache ||= fetched && Boolean(downloading?.current);
+      preserveCache ||= fetched && downloadOverlapped();
       if (fetched && preserveCache && force && item.isDownloaded)
         setNotice(translateMessage('Capítulo atualizado na tela; a cópia offline anterior foi mantida.'));
       if (fetched && !preserveCache) {
@@ -140,6 +145,8 @@ export function createChapterActions({
           await window.desktop.file('write', fileKey(book, item), content);
           cached = true;
         } catch (error) {
+          // A failed forced refresh did not replace the previous cache.
+          if (force) preserveCache = true;
           setNotice(
             translateMessage(
               'Capítulo aberto, mas não foi possível salvá-lo offline: {v0}',
@@ -167,10 +174,10 @@ export function createChapterActions({
                 ...(!current.current.settings.desktopIncognito
                   ? { readTime: new Date().toISOString() }
                   : {}),
-                ...(!preserveCache && !downloading?.current ? {
+                ...(!preserveCache && !downloadOverlapped() ? {
                   isDownloaded: cached,
                   ...(fetched && cached
-                    ? { desktopAssetsCached: !document.querySelector('img[src]') && !missingOfflineImage }
+                    ? { desktopAssetsCached: !hasExternalImages && !missingOfflineImage }
                     : missingOfflineImage ? { desktopAssetsCached: false } : {}),
                 } : {}),
               }
