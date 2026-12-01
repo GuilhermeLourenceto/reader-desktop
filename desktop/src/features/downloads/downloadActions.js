@@ -59,7 +59,27 @@ export function createDownloadActions({
         name: book.name,
         phase: 'source',
       });
-      const plugin = await loadPlugin(book.pluginId);
+      // A damaged/unavailable extension must not prevent saving a chapter
+      // whose complete HTML is already available locally.
+      let plugin, pluginError;
+      try { plugin = await loadPlugin(book.pluginId); }
+      catch (error) { pluginError = error; }
+      const fetchFresh = async (chapter) => {
+        if (!plugin) throw pluginError || new Error('Fonte não instalada');
+        return withSourceDeadline(() => fetchChapter(book.pluginId, chapter.path));
+      };
+      const parseContent = (content) => {
+        if (
+          typeof content !== 'string' ||
+          !content.trim() ||
+          content.length >= 20 * 1024 * 1024
+        ) throw new Error('Capítulo vazio');
+        const doc = new DOMParser().parseFromString(content, 'text/html');
+        doc.querySelectorAll('script, style, noscript').forEach((element) => element.remove());
+        if (!doc.body.textContent.trim() && !doc.querySelector('img[src]'))
+          throw new Error('Capítulo sem conteúdo');
+        return doc;
+      };
       for (let index = 0; index < chapters.length; index++) {
         if (cancelDownload.current) break;
         const chapter = chapters[index];
@@ -84,24 +104,44 @@ export function createDownloadActions({
               message: errorText(error),
             }).catch(() => {});
           }
-          if (typeof content !== 'string' || !content.trim()) {
-            if (!plugin) throw new Error('Fonte não instalada');
-            content = await withSourceDeadline(() =>
-              fetchChapter(book.pluginId, chapter.path),
-            );
+          let doc;
+          let reusedCache = false;
+          try {
+            doc = parseContent(content);
+            reusedCache = true;
+          } catch {
+            // A nonempty but invalid cached document also needs a fresh fetch.
+            doc = parseContent(await fetchFresh(chapter));
           }
-          if (
-            typeof content !== 'string' ||
-            !content.trim() ||
-            content.length > 20 * 1024 * 1024
-          )
-            throw new Error('Capítulo vazio');
-          const doc = new DOMParser().parseFromString(content, 'text/html');
-          doc
-            .querySelectorAll('script, style, noscript')
-            .forEach((element) => element.remove());
-          if (!doc.body.textContent.trim() && !doc.querySelector('img[src]'))
-            throw new Error('Capítulo sem conteúdo');
+          const prefix = fileKey(book, chapter).replace(/index\.html$/, '');
+          const checkedImages = new Map();
+          const validLocalImage = async (src) => {
+            const marker = src.indexOf('/Novels/');
+            const localKey = marker >= 0 ? src.slice(marker + 1) : '';
+            if (!localKey.startsWith(prefix)) return false;
+            if (!checkedImages.has(localKey)) {
+              let valid = false;
+              try { valid = !!(await window.desktop.file('readBase64', localKey)); }
+              catch { /* Missing/corrupt blob. */ }
+              checkedImages.set(localKey, valid);
+            }
+            return checkedImages.get(localKey);
+          };
+          // Older Android archives may not record data-original-src. If the
+          // only local copy of an image is missing, retry the source HTML once.
+          // Do this before writing anything so a failed fetch keeps the cache.
+          if (reusedCache && plugin) {
+            for (const image of doc.querySelectorAll('img[src]')) {
+              const src = image.getAttribute('src') || '';
+              const original = image.getAttribute('data-original-src');
+              if (/^file:/i.test(src) && !/^https?:\/\//i.test(original || '') &&
+                  !(await validLocalImage(src))) {
+                doc = parseContent(await fetchFresh(chapter));
+                checkedImages.clear();
+                break;
+              }
+            }
+          }
           let imageFailures = 0;
           const images = [...doc.querySelectorAll('img[src]')];
           setDownloadProgress((progress) =>
@@ -118,15 +158,7 @@ export function createDownloadActions({
             try {
               let src = image.getAttribute('src');
               if (/^file:/i.test(src)) {
-                const prefix = fileKey(book, chapter).replace(/index\.html$/, '');
-                const marker = src.indexOf('/Novels/');
-                const localKey = marker >= 0 ? src.slice(marker + 1) : '';
-                let valid = false;
-                if (localKey.startsWith(prefix)) {
-                  try { valid = !!(await window.desktop.file('readBase64', localKey)); }
-                  catch { /* Missing or corrupt blob: retry the original image. */ }
-                }
-                if (valid) continue;
+                if (await validLocalImage(src)) continue;
                 const original = image.getAttribute('data-original-src');
                 if (!original || !/^https?:\/\//i.test(original)) {
                   imageFailures++;
@@ -145,7 +177,7 @@ export function createDownloadActions({
                   const response = await fetch(url, plugin?.imageRequestInit);
                   if (!response.ok) throw new Error(`HTTP ${response.status}`);
                   const imagePath = fileKey(book, chapter).replace(
-                    'index.html',
+                    /index\.html$/,
                     `${imageIndex}.b64.png`,
                   );
                   await window.desktop.file(
