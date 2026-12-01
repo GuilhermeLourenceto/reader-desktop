@@ -41,6 +41,7 @@ function planRestore(current, restored, importFiles = files => files,
   const sourceIds = new Map();
   const localChapters = new Map();
   const replacedHtml = new Set();
+  const differentLocalHtml = new Set();
 
   if (restoreLibrary) {
     const allocateNovel = allocateIds(
@@ -178,8 +179,13 @@ function planRestore(current, restored, importFiles = files => files,
   // Select the HTML revision before its images, regardless of ZIP entry order.
   for (const { name, value, target, mapping } of candidates) {
     if (!name.endsWith('/index.html')) continue;
-    if (Object.hasOwn(next.files, target) &&
-        (next.files[target] === value || canKeepLocal(target, next.files[target]))) continue;
+    if (Object.hasOwn(next.files, target)) {
+      if (next.files[target] === value) continue;
+      if (canKeepLocal(target, next.files[target])) {
+        differentLocalHtml.add(target);
+        continue;
+      }
+    }
     let content = value;
     if (name.endsWith('/index.html')) {
       // Build a novel's mapping once, not once per downloaded chapter.
@@ -201,6 +207,9 @@ function planRestore(current, restored, importFiles = files => files,
   for (const { name, value, target, chapterFile } of candidates) {
     if (name.endsWith('/index.html')) continue;
     const htmlKey = chapterFile ? target.split('/').slice(0, 4).join('/') + '/index.html' : null;
+    // Numbered image names can refer to different content in different
+    // revisions. Never fill a retained different HTML with imported images.
+    if (differentLocalHtml.has(htmlKey)) continue;
     // A repaired HTML must use the imported revision's matching assets.
     if (Object.hasOwn(next.files, target) && !replacedHtml.has(htmlKey) &&
         (next.files[target] === value || canKeepLocal(target, next.files[target]))) continue;
