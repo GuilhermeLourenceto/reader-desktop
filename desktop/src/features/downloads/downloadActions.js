@@ -79,13 +79,17 @@ export function createDownloadActions({
         name: book.name,
         phase: 'source',
       });
-      // A damaged/unavailable extension must not prevent saving a chapter
-      // whose complete HTML is already available locally.
-      let plugin, pluginError;
-      try { plugin = await loadPlugin(book.pluginId); }
-      catch (error) { pluginError = error; }
+      // Local text and valid offline images need no source initialization.
+      // Resolve the plugin at most once per queue, only when network I/O is needed.
+      let pluginPromise, pluginError;
+      const getPlugin = () => {
+        if (!pluginPromise) pluginPromise = Promise.resolve()
+          .then(() => loadPlugin(book.pluginId))
+          .catch(error => { pluginError = error; return null; });
+        return pluginPromise;
+      };
       const fetchFresh = async (chapter) => {
-        if (!plugin) throw pluginError || new Error('Fonte não instalada');
+        if (!(await getPlugin())) throw pluginError || new Error('Fonte não instalada');
         return withSourceDeadline(() => fetchChapter(book.pluginId, chapter.path));
       };
       const parseContent = (content) => {
@@ -144,7 +148,7 @@ export function createDownloadActions({
             if (!localKey.startsWith(prefix)) return false;
             if (!checkedImages.has(localKey)) {
               let valid = false;
-              try { valid = !!(await window.desktop.file('readBase64', localKey)); }
+              try { valid = (await window.desktop.file('verify', localKey)) === true; }
               catch { /* Missing/corrupt blob. */ }
               checkedImages.set(localKey, valid);
             }
@@ -153,12 +157,13 @@ export function createDownloadActions({
           // Older Android archives may not record data-original-src. If the
           // only local copy of an image is missing, retry the source HTML once.
           // Do this before writing anything so a failed fetch keeps the cache.
-          if (reusedCache && plugin) {
+          if (reusedCache) {
             for (const image of doc.querySelectorAll('img[src]')) {
               const src = image.getAttribute('src') || '';
               const original = image.getAttribute('data-original-src');
               if (/^file:/i.test(src) && !/^https?:\/\//i.test(original || '') &&
                   !(await validLocalImage(src))) {
+                if (!(await getPlugin())) break;
                 doc = parseContent(await fetchFresh(chapter));
                 checkedImages.clear();
                 break;
@@ -200,6 +205,7 @@ export function createDownloadActions({
               }
               if (!/^data:/i.test(src)) {
                 try {
+                  const plugin = await getPlugin();
                   const url = /^https?:\/\//i.test(src)
                     ? new URL(src).href
                     : new URL(
