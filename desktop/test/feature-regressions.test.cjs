@@ -26,8 +26,28 @@ function loadFeature(file, overrides = {}, globals = {}) {
   const win = globals.window;
   // The main-process storage tests cover the additional atomic retirement
   // behavior. Existing fixtures observe the underlying logical HTML write.
+  // Legacy orchestration fixtures see logical writes; storage tests exercise
+  // the actual staging transaction and its single durable publication.
+  const staged = [];
   const wrappedWindow = win?.desktop?.file ? { ...win, desktop: { ...win.desktop,
-    file: (action, ...args) => win.desktop.file(action === 'writeChapter' ? 'write' : action, ...args),
+    file: async (action, name, value) => {
+      if (action === 'beginChapter') { staged.length = 0; return 'fixture-token'; }
+      if (action === 'stageImage') {
+        await win.desktop.file('writeBase64', name, value.data);
+        staged.push(name);
+        return;
+      }
+      if (action === 'publishChapter') {
+        await win.desktop.file('write', name, value.html);
+        staged.length = 0;
+        return;
+      }
+      if (action === 'abortChapter') {
+        for (const key of staged.splice(0)) await win.desktop.file('remove', key);
+        return;
+      }
+      return win.desktop.file(action === 'writeChapter' ? 'write' : action, name, value);
+    },
   } } : win;
   new Function('module', 'exports', 'require', 'window', 'DOMParser', 'fetch', 'requestAnimationFrame', code)(
     module, module.exports, requireMock, wrappedWindow, globals.DOMParser, globals.fetch, globals.requestAnimationFrame,
