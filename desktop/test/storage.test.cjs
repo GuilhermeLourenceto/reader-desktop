@@ -326,3 +326,20 @@ test('image retirement keeps a damaged slot still referenced by another chapter'
   disk.retireChapterImages(files, key, html);
   assert.equal(files[image], missing);
 });
+
+test('large-library image retirement skips disk reads before exceeding the scan budget', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-retirement-budget-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const key = 'Novels/site/1/2/index.html';
+  const image = 'Novels/site/1/2/0.b64.png';
+  const html = '<p>chapter</p>';
+  const files = { [key]: 'chapter', [image]: 'image' };
+  for (let id = 3; id < 516; id++) files['Novels/site/1/' + id + '/index.html'] = 'chapter';
+  let reads = 0;
+  disk.read = () => { reads++; return Buffer.from(html); };
+  disk.size = () => { reads++; return html.length; };
+  disk.retireChapterImages(files, key, html);
+  assert.equal(reads, 0);
+  assert.equal(files[image], 'image');
+});
