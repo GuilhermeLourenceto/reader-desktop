@@ -8,8 +8,17 @@ import { loadPlugin, fetchChapter } from '../../sourceClient';
 import { withSourceDeadline } from '../../sourceGuards.cjs';
 
 export function createDownloadActions({
-  downloading, cancelDownload, setNotice, setDownloadProgress, changeChapterRows, downloadRevision,
+  downloading, cancelDownload, setNotice, setDownloadProgress, changeChapterRows, downloadRevision, offlineActivity,
 }) {
+  // Only mark the chapter currently being changed. A reader of another
+  // chapter must remain free to cache its own source response.
+  const beginChapterMutation = key => {
+    const activity = offlineActivity?.current;
+    if (!activity) return () => {};
+    activity.active.add(key);
+    if (activity.reader?.key === key) activity.reader.overlapped = true;
+    return () => activity.active.delete(key);
+  };
   const deleteDownloads = async (book, ids) => {
     if (downloading.current) {
       setNotice(
@@ -25,22 +34,25 @@ export function createDownloadActions({
       return;
     // Keep flags consistent even if a later chapter fails to remove.
     for (const id of new Set(ids)) {
-      await window.desktop.file(
-        'removeTree',
-        `Novels/${book.pluginId}/${book.id}/${id}`,
-      );
-      changeChapterRows(book.id, [id], {
-        isDownloaded: false,
-        desktopAssetsCached: false,
-      });
+      const endMutation = beginChapterMutation(fileKey(book, { id }));
+      try {
+        await window.desktop.file(
+          'removeTree',
+          `Novels/${book.pluginId}/${book.id}/${id}`,
+        );
+        changeChapterRows(book.id, [id], {
+          isDownloaded: false,
+          desktopAssetsCached: false,
+        });
+      } finally { endMutation(); }
     }
   };
-  const downloadChapters = async (book, ids, preserveCancellation = false) => {
+  const downloadChapters = async (book, ids, preserveCancellation = false, options = {}) => {
     const chosen = new Set(ids);
     const chapters = book.chapters.filter(
       (chapter) =>
         chosen.has(chapter.id) &&
-        (!chapter.isDownloaded || chapter.desktopAssetsCached === false),
+        (typeof options.freshHtml === 'string' || !chapter.isDownloaded || chapter.desktopAssetsCached === false),
     );
     if (!chapters.length) {
       if (!preserveCancellation)
@@ -92,12 +104,13 @@ export function createDownloadActions({
           name: chapter.name,
           phase: 'content',
         });
+        const endMutation = beginChapterMutation(fileKey(book, chapter));
         const newImagePaths = [];
         let htmlWritten = false;
         try {
-          let content;
+          let content = options.freshHtml;
           try {
-            content = await window.desktop.file('tryRead', fileKey(book, chapter));
+            if (typeof content !== 'string') content = await window.desktop.file('tryRead', fileKey(book, chapter));
           } catch (error) {
             // A missing or corrupted local blob is not a reason to abandon
             // a download when the source can supply a replacement.
@@ -110,7 +123,7 @@ export function createDownloadActions({
           let reusedCache = false;
           try {
             doc = parseContent(content);
-            reusedCache = true;
+            reusedCache = typeof options.freshHtml !== 'string';
           } catch {
             // A nonempty but invalid cached document also needs a fresh fetch.
             doc = parseContent(await fetchFresh(chapter));
@@ -222,6 +235,10 @@ export function createDownloadActions({
               );
             }
           }
+          // An explicit refresh of a previously complete chapter is all-or-
+          // nothing: if one image failed, keep the previous offline revision.
+          if (options.requireComplete && imageFailures)
+            throw new Error('Capítulo sem conteúdo');
           await window.desktop.file(
             'write',
             fileKey(book, chapter),
@@ -250,9 +267,9 @@ export function createDownloadActions({
             message: errorText(error),
           }).catch(() => {});
           failures.push(`${chapter.name}: ${translateMessage(userMessageForError(error))}`);
-        }
+        } finally { endMutation(); }
       }
-      if (!preserveCancellation) {
+      if (!preserveCancellation && !options.silent) {
         const interrupted = cancelDownload.current;
         const warnings = failures.length
           ? translateMessage(interrupted ? 'Avisos do download: {v0}' : 'Download concluído com avisos: {v0}', {
@@ -289,5 +306,16 @@ export function createDownloadActions({
       downloading.current = false;
     }
   };
-  return { deleteDownloads, downloadChapters, startDownloads };
+  const refreshOfflineChapter = async (book, chapter, freshHtml) => {
+    if (downloading.current) return false;
+    downloading.current = true;
+    if (downloadRevision) downloadRevision.current++;
+    try {
+      const result = await downloadChapters(book, [chapter.id], false, {
+        freshHtml, requireComplete: true, silent: true,
+      });
+      return result.attempted === 1 && result.failures.length === 0;
+    } finally { downloading.current = false; }
+  };
+  return { deleteDownloads, downloadChapters, startDownloads, refreshOfflineChapter };
 }
