@@ -31,7 +31,8 @@ function allocateIds(existing, incoming) {
 }
 
 function planRestore(current, restored, importFiles = files => files,
-  rewriteHtml = (_name, value) => value, canKeepLocal = () => true) {
+  rewriteHtml = (_name, value) => value, canKeepLocal = () => true,
+  inspectAssets = () => undefined) {
   const { state: backup, sections } = restored;
   const missing = new Set(restored.missingSections || []);
   const restoreLibrary = sections.library && !missing.has('library');
@@ -42,6 +43,7 @@ function planRestore(current, restored, importFiles = files => files,
   const localChapters = new Map();
   const replacedHtml = new Set();
   const differentLocalHtml = new Set();
+  const changedAssets = new Set();
 
   if (restoreLibrary) {
     const allocateNovel = allocateIds(
@@ -216,6 +218,7 @@ function planRestore(current, restored, importFiles = files => files,
     if (Object.hasOwn(next.files, target) && !replacedHtml.has(htmlKey) &&
         (next.files[target] === value || canKeepLocal(target, next.files[target]))) continue;
     next.files[target] = value;
+    if (htmlKey) changedAssets.add(htmlKey);
   }
 
   if (restoreLibrary) {
@@ -243,6 +246,12 @@ function planRestore(current, restored, importFiles = files => files,
           else delete result.desktopAssetsCached;
         } else if (!present && Object.hasOwn(result, 'desktopAssetsCached')) {
           result.desktopAssetsCached = false;
+        }
+        // Inspect only chapters whose HTML or asset slots actually changed.
+        // A metadata-only restore must not trigger a library-wide disk scan.
+        if (downloaded && (replacedHtml.has(key) || changedAssets.has(key))) {
+          const complete = inspectAssets(key, next.files);
+          if (typeof complete === 'boolean') result.desktopAssetsCached = complete;
         }
         return result;
       }),
