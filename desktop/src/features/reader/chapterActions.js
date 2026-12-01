@@ -12,6 +12,7 @@ export function createChapterActions({
   flushProgress, current, chapterLoadId, setReaderError, setChapterLoading,
   restoringScroll, pendingScroll, setHtml, setNovelId, setChapterId, setView,
   setReaderRevision, changeNovel, setNotice, downloading, downloadRevision,
+  offlineActivity, refreshOfflineChapter,
 }) {
   const loadChapter = async (book, item, force = false) => {
     flushProgress();
@@ -20,8 +21,13 @@ export function createChapterActions({
     const loadId = ++chapterLoadId.current;
     const revision = downloadRevision?.current;
     const wasDownloading = Boolean(downloading?.current);
-    const downloadOverlapped = () => wasDownloading || Boolean(downloading?.current) ||
-      downloadRevision?.current !== revision;
+    const activity = offlineActivity?.current;
+    const key = fileKey(book, item);
+    const reader = { key, overlapped: !!activity?.active.has(key) };
+    if (activity) activity.reader = reader;
+    const downloadOverlapped = () => activity
+      ? reader.overlapped || activity.active.has(key)
+      : wasDownloading || Boolean(downloading?.current) || downloadRevision?.current !== revision;
     setReaderError(null);
     setChapterLoading(true);
     try {
@@ -137,8 +143,21 @@ export function createChapterActions({
       let cached = !fetched;
       // Downloads and the reader can run concurrently. Do not replace a
       // download's HTML or its flags with the reader's raw source response.
+      const needsOfflineRefresh = fetched && preserveCache && force && item.isDownloaded;
+      let refreshedOffline = false;
+      if (needsOfflineRefresh && !downloadOverlapped() && refreshOfflineChapter) {
+        try {
+          refreshedOffline = await refreshOfflineChapter(book, item, content);
+        } catch (error) {
+          void window.desktop.diagnostics.report({
+            level: 'warning', code: 'RDR-CACHE-READ-FAILED', operation: 'reader',
+            message: errorText(error),
+          }).catch(() => {});
+        }
+      }
+      if (loadId !== chapterLoadId.current) return;
       preserveCache ||= fetched && downloadOverlapped();
-      if (fetched && preserveCache && force && item.isDownloaded)
+      if (fetched && preserveCache && force && item.isDownloaded && !refreshedOffline)
         setNotice(translateMessage('Capítulo atualizado na tela; a cópia offline anterior foi mantida.'));
       if (fetched && !preserveCache) {
         try {
@@ -198,6 +217,7 @@ export function createChapterActions({
         });
       }
     } finally {
+      if (activity?.reader === reader) activity.reader = null;
       if (loadId === chapterLoadId.current) setChapterLoading(false);
     }
   };
