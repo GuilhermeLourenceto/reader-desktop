@@ -340,4 +340,58 @@ function readState(filename, fallback) {
     );
   return { state: fallback(), recovered: false };
 }
-module.exports = { DiskFiles, validateState, writeState, readState };
+// One chapter transaction at a time (the download queue is sequential).
+// Only immutable blob references are staged; image bytes never accumulate
+// in memory and no incomplete logical image slot enters library.json.
+function createChapterStaging({ diskFiles, getState, commit }) {
+  let pending = null;
+  const validChapter = name => /^Novels\/[^/]+\/\d+\/\d+\/index\.html$/.test(name);
+  const requireStage = (token, name) => {
+    if (!pending || pending.token !== token || pending.name !== name)
+      throw new Error('Invalid chapter transaction');
+    return pending;
+  };
+  return {
+    begin(name) {
+      if (!validChapter(name)) throw new Error('Invalid chapter path');
+      // A restarted renderer can abandon a previous transaction. Immutable
+      // unreferenced blobs are retained until safe startup pruning.
+      pending = { token: randomUUID(), name, previous: getState().files[name], images: new Map() };
+      return pending.token;
+    },
+    stage(name, { token, data } = {}) {
+      const chapter = name.slice(0, name.lastIndexOf('/') + 1) + 'index.html';
+      const transaction = requireStage(token, chapter);
+      if (!/^\d+\.b64\.png$/.test(name.slice(name.lastIndexOf('/') + 1)) ||
+          typeof data !== 'string' || !data.length || data.length >= 28 * 1024 * 1024 ||
+          !/^[A-Za-z0-9+/]*={0,2}$/.test(data) ||
+          Object.hasOwn(getState().files, name) || transaction.images.has(name) ||
+          transaction.images.size >= 10000)
+        throw new Error('Invalid staged image');
+      transaction.images.set(name, diskFiles.write(Buffer.from(data, 'base64')));
+    },
+    publish(name, { token, html, complete } = {}) {
+      const transaction = requireStage(token, name);
+      if (typeof html !== 'string' || html.length >= 20 * 1024 * 1024 ||
+          typeof complete !== 'boolean') throw new Error('Invalid chapter content');
+      const current = getState();
+      if (current.files[name] !== transaction.previous)
+        throw new Error('Chapter changed during download');
+      const files = { ...current.files };
+      for (const [key, reference] of transaction.images) {
+        if (Object.hasOwn(files, key)) throw new Error('Image slot changed during download');
+        files[key] = reference;
+      }
+      files[name] = diskFiles.write(Buffer.from(html));
+      if (complete) diskFiles.retireChapterImages(files, name, html);
+      commit({ ...current, files });
+      pending = null;
+    },
+    abort(name, token) {
+      if (pending?.token === token && pending.name === name) pending = null;
+    },
+    clear() { pending = null; },
+  };
+}
+
+module.exports = { DiskFiles, validateState, writeState, readState, createChapterStaging };
