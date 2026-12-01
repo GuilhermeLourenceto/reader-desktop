@@ -27,6 +27,7 @@ const { emptyState, safePath } = require('./backup.cjs');
 const { backupJob, isBackupJobActive } = require('./backupJobs.cjs');
 const { sameStoragePath, sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset } = require('./infrastructure/resetData.cjs');
 const { planRestore, rewriteOfflineReferences } = require('./restorePlan.cjs');
+const { Parser: HtmlParser } = require('htmlparser2');
 const { createAutoBackupManager } = require('./autoBackup.cjs');
 const { createDiagnostics } = require('./infrastructure/diagnostics.cjs');
 const { validateNetworkUrl } = require('./infrastructure/networkPolicy.cjs');
@@ -811,6 +812,42 @@ app
       });
       if (confirmation.response !== 1) return null;
       const checkedReferences = new Map();
+      const canKeepLocal = (_name, reference) => {
+        if (checkedReferences.has(reference)) return checkedReferences.get(reference);
+        try {
+          diskFiles.read(reference);
+          checkedReferences.set(reference, true);
+          return true;
+        } catch (error) {
+          if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') {
+            checkedReferences.set(reference, false);
+            return false;
+          }
+          throw error;
+        }
+      };
+      const inspectAssets = (key, files) => {
+        if (!canKeepLocal(key, files[key])) return false;
+        const html = diskFiles.read(files[key]).toString('utf8');
+        const sources = new Set();
+        const parser = new HtmlParser({
+          onopentag(name, attrs) {
+            if (name === 'img' && Object.hasOwn(attrs, 'src')) sources.add(attrs.src);
+          },
+        });
+        parser.end(html);
+        for (const src of sources) {
+          if (/^data:image\//i.test(src)) continue;
+          const marker = src.indexOf('/Novels/');
+          // Mirror the reader's resolution of local file URLs. Relative
+          // or remote URLs are not evidence of a fully cached image.
+          if (!/^file:/i.test(src) || marker < 0) return false;
+          const imageKey = src.slice(marker + 1);
+          if (!Object.hasOwn(files, imageKey) || !canKeepLocal(imageKey, files[imageKey]))
+            return false;
+        }
+        return true;
+      };
       const { next, changed } = planRestore(
         state,
         restored,
@@ -819,22 +856,8 @@ app
           const html = diskFiles.read(reference).toString('utf8');
           return diskFiles.write(Buffer.from(rewriteOfflineReferences(html, replacements), 'utf8'));
         },
-        (_name, reference) => {
-          if (checkedReferences.has(reference)) return checkedReferences.get(reference);
-          try {
-            diskFiles.read(reference);
-            checkedReferences.set(reference, true);
-            return true;
-          } catch (error) {
-            // Only a missing/corrupt blob is safe to replace. Permission or
-            // other I/O errors must abort rather than discard local data.
-            if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') {
-              checkedReferences.set(reference, false);
-              return false;
-            }
-            throw error;
-          }
-        },
+        canKeepLocal,
+        inspectAssets,
       );
       // A full no-op restore should not rewrite library.json or its recovery
       // copy, reload the UI, or replace a useful before-restore.json.
