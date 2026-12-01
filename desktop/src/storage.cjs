@@ -126,12 +126,23 @@ class DiskFiles {
     // still be needed by another chapter and repaired later by an import.
     // Check references before detaching any slot. Bound synchronous work;
     // on large or damaged libraries conservatively leave slots alone.
-    let inspected = 0, bytes = 0;
-    for (const [name, reference] of Object.entries(files)) {
-      if (name === chapterKey || !name.endsWith('/index.html')) continue;
+    // Reject an oversized scan before opening any HTML. The former loop
+    // read up to 512 chapters on every refresh only to abandon the result.
+    const chapters = [];
+    for (const name in files) {
+      if (!Object.hasOwn(files, name) || name === chapterKey || !name.endsWith('/index.html')) continue;
+      if (chapters.length === 512) return;
+      chapters.push(files[name]);
+    }
+    let bytes = 0;
+    for (const reference of chapters) {
       try {
         bytes += this.size(reference);
-        if (++inspected > 512 || bytes > 8 * 1024 * 1024) return;
+        if (bytes > 8 * 1024 * 1024) return;
+      } catch { return; }
+    }
+    for (const reference of chapters) {
+      try {
         const other = this.read(reference).toString('utf8');
         for (const candidate of candidates)
           if (other.includes(candidate) || other.includes(encodeURI(candidate)))
