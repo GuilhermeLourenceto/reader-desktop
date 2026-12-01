@@ -212,6 +212,9 @@ function createDiagnostics({ directory, now = () => Date.now(), maxFileBytes = M
     { entries: [], usedBytes: 0, limitBytes: maxFileBytes * files.length,
       retentionDays: Math.round(retentionMs / 86400000) });
   const clear = () => schedule(async () => {
+    await ensureDirectory();
+    // Validate all targets before removing any log; do not follow links.
+    for (const filename of files) await stat(filename);
     for (const filename of files) await fs.promises.rm(filename, { force: true });
     repeated.clear();
     lastCleanup = -Infinity;
