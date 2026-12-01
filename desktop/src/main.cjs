@@ -811,6 +811,17 @@ app
           const html = diskFiles.read(reference).toString('utf8');
           return diskFiles.write(Buffer.from(rewriteOfflineReferences(html, replacements), 'utf8'));
         },
+        (_name, reference) => {
+          try {
+            diskFiles.read(reference);
+            return true;
+          } catch (error) {
+            // Only a missing/corrupt blob is safe to replace. Permission or
+            // other I/O errors must abort rather than discard local data.
+            if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') return false;
+            throw error;
+          }
+        },
       );
       // A full no-op restore should not rewrite library.json or its recovery
       // copy, reload the UI, or replace a useful before-restore.json.
