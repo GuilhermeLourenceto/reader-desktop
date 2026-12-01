@@ -238,9 +238,9 @@ export function createDownloadActions({
           // An explicit refresh of a previously complete chapter is all-or-
           // nothing: if one image failed, keep the previous offline revision.
           if (options.requireComplete && imageFailures)
-            throw new Error('Capítulo sem conteúdo');
+            throw new Error(translateMessage('{v0}: {v1} imagem(ns) não baixada(s)', { v0: chapter.name, v1: imageFailures }));
           await window.desktop.file(
-            'write',
+            imageFailures === 0 ? 'writeChapter' : 'write',
             fileKey(book, chapter),
             doc.body.innerHTML,
           );
