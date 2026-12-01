@@ -11,7 +11,7 @@ import { INSTALLED_PLUGINS_KEY } from '../../../vendor/lnreader/src/plugins/cons
 export function createChapterActions({
   flushProgress, current, chapterLoadId, setReaderError, setChapterLoading,
   restoringScroll, pendingScroll, setHtml, setNovelId, setChapterId, setView,
-  setReaderRevision, changeNovel, setNotice,
+  setReaderRevision, changeNovel, setNotice, downloading,
 }) {
   const loadChapter = async (book, item, force = false) => {
     flushProgress();
@@ -24,57 +24,67 @@ export function createChapterActions({
       let content;
       let fetched = false;
       let missingOfflineImage = false;
+      let preserveCache = false;
+      const parseContent = (html) => {
+        if (typeof html !== 'string' || !html.trim() || html.length >= 20 * 1024 * 1024)
+          throw new Error('A fonte retornou um capítulo vazio. Atualize a fonte ou tente novamente.');
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        doc.querySelectorAll('script, style, noscript').forEach(element => element.remove());
+        if (!doc.body.textContent.trim() && !doc.querySelector('img[src]'))
+          throw new Error('Este capítulo não contém texto ou imagens. Tente novamente ou atualize a fonte.');
+        return doc;
+      };
+      let document;
       if (!force) {
         try {
           content = await window.desktop.file('tryRead', fileKey(book, item));
-        } catch {}
+          document = parseContent(content);
+        } catch { /* Missing, corrupt or unusable cache: ask the source. */ }
       }
-      if (typeof content !== 'string' || !content.trim()) {
+      if (!document) {
         const plugin = await loadPlugin(book.pluginId);
         if (!plugin)
-          throw new Error(
-            'Este capítulo não está disponível offline e a fonte não está instalada.',
-          );
-        content = await withSourceDeadline(() =>
-          fetchChapter(book.pluginId, item.path),
-        );
+          throw new Error('Este capítulo não está disponível offline e a fonte não está instalada.');
+        content = await withSourceDeadline(() => fetchChapter(book.pluginId, item.path));
+        document = parseContent(content);
         fetched = true;
       }
-      if (
-        typeof content !== 'string' ||
-        !content.trim() ||
-        content.length > 20 * 1024 * 1024
-      )
-        throw new Error(
-          'A fonte retornou um capítulo vazio. Atualize a fonte ou tente novamente.',
-        );
-      const document = new DOMParser().parseFromString(content, 'text/html');
-      document
-        .querySelectorAll('script, style, noscript')
-        .forEach((element) => element.remove());
-      if (
-        !document.body.textContent.trim() &&
-        !document.querySelector('img[src]')
-      )
-        throw new Error(
-          'Este capítulo não contém texto ou imagens. Tente novamente ou atualize a fonte.',
-        );
+      // Refreshing text online must not replace a working offline revision
+      // with HTML that still depends on remote images. Keep that revision
+      // until a complete new offline copy can be downloaded.
+      if (force && item.isDownloaded && item.desktopAssetsCached !== false &&
+          document.querySelector('img[src]')) {
+        try {
+          const old = parseContent(await window.desktop.file('tryRead', fileKey(book, item)));
+          preserveCache = true;
+          for (const image of old.querySelectorAll('img[src]')) {
+            const src = image.getAttribute('src') || '';
+            if (/^data:/i.test(src)) continue;
+            const marker = src.indexOf('/Novels/');
+            if (!/^file:/i.test(src) || marker < 0 ||
+                !(await window.desktop.file('readBase64', src.slice(marker + 1)))) {
+              preserveCache = false;
+              break;
+            }
+          }
+        } catch { preserveCache = false; }
+      }
       for (const image of document.querySelectorAll('img')) {
         const src = image.getAttribute('src') || '';
         const marker = src.indexOf('/Novels/');
         const key =
           marker >= 0
             ? src.slice(marker + 1)
-            : `${fileKey(book, item).replace(/index.html$/, '')}${src}`;
+            : `${fileKey(book, item).replace(/index\.html$/, '')}${src}`;
         let stored = current.current.files?.[key];
-        if (!stored && src.startsWith('file:')) {
+        if (!stored && /^file:/i.test(src)) {
           try {
             stored = await window.desktop.file('readBase64', key);
           } catch {}
         }
         if (stored)
           image.setAttribute('src', `data:image/png;base64,${stored}`);
-        else if (src.startsWith('file:')) {
+        else if (/^file:/i.test(src)) {
           missingOfflineImage = true;
           const original = image.getAttribute('data-original-src');
           if (original && /^https?:\/\//i.test(original))
@@ -120,7 +130,12 @@ export function createChapterActions({
       });
       if (loadId !== chapterLoadId.current) return;
       let cached = !fetched;
-      if (fetched) {
+      // Downloads and the reader can run concurrently. Do not replace a
+      // download's HTML or its flags with the reader's raw source response.
+      preserveCache ||= fetched && Boolean(downloading?.current);
+      if (fetched && preserveCache && force && item.isDownloaded)
+        setNotice(translateMessage('Capítulo atualizado na tela; a cópia offline anterior foi mantida.'));
+      if (fetched && !preserveCache) {
         try {
           await window.desktop.file('write', fileKey(book, item), content);
           cached = true;
@@ -152,10 +167,12 @@ export function createChapterActions({
                 ...(!current.current.settings.desktopIncognito
                   ? { readTime: new Date().toISOString() }
                   : {}),
-                isDownloaded: cached,
-                ...(fetched && cached
-                  ? { desktopAssetsCached: !document.querySelector('img[src]') && !missingOfflineImage }
-                  : missingOfflineImage ? { desktopAssetsCached: false } : {}),
+                ...(!preserveCache && !downloading?.current ? {
+                  isDownloaded: cached,
+                  ...(fetched && cached
+                    ? { desktopAssetsCached: !document.querySelector('img[src]') && !missingOfflineImage }
+                    : missingOfflineImage ? { desktopAssetsCached: false } : {}),
+                } : {}),
               }
             : c,
         ),
