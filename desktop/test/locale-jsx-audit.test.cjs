@@ -60,7 +60,7 @@ test('every visible literal JSX label in Desktop is localized, except sample nov
   let verified = 0;
   for (const file of listJsxFiles()) {
     for (const label of collectSourceLabels(file)) {
-      if (sampleExemptions[file]?.has(label)) continue;
+      if (sampleExemptions[file.split(path.sep).join('/')]?.has(label)) continue;
       if (!messages[label]) {
         missing.push(file + ': ' + label);
         continue;
