@@ -174,7 +174,10 @@ export function createDownloadActions({
                         src,
                         new URL(chapter.path, plugin?.site || book.path),
                       ).href;
-                  const response = await fetch(url, plugin?.imageRequestInit);
+                  const response = await fetch(url, {
+                    ...plugin?.imageRequestInit,
+                    sourceId: book.pluginId,
+                  });
                   if (!response.ok) throw new Error(`HTTP ${response.status}`);
                   const imagePath = fileKey(book, chapter).replace(
                     /index\.html$/,
