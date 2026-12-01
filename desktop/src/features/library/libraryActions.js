@@ -4,7 +4,7 @@ import { t as translateMessage } from '../../i18n.cjs';
 import { errorText } from '../../sourceRuntime';
 
 export function createLibraryActions({
-  current, update, downloading, cancelDownload, setNotice, downloadChapters,
+  current, update, downloading, cancelDownload, setNotice, downloadChapters, downloadRevision,
 }) {
   const libraryAction = async (action, ids) => {
     const chosen = new Set(ids);
@@ -64,6 +64,7 @@ export function createLibraryActions({
         return;
       }
       downloading.current = true;
+      if (downloadRevision) downloadRevision.current++;
       cancelDownload.current = false;
       const failures = [];
       let attempted = 0;
