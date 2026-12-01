@@ -276,3 +276,36 @@ test('normal content storage supports a user-selected directory link', t => {
   assert.equal(store.read(reference).toString(), 'linked chapter');
   assert.equal(fs.readFileSync(path.join(target, reference.slice(6)), 'utf8'), 'linked chapter');
 });
+
+test('retire only obsolete chapter image references, preserving cross-chapter links and recovery blobs', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-retired-images-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const prefix = 'Novels/site/1/2/';
+  const key = prefix + 'index.html';
+  const used = prefix + '0.b64.png';
+  const obsolete = prefix + '1.b64.png';
+  const shared = prefix + '2.b64.png';
+  const bad = prefix + '3.b64.png';
+  const orphan = disk.write(Buffer.from('old image'));
+  const html = '<img src="file:///' + used + '">';
+  const files = {
+    [key]: disk.write(Buffer.from(html)),
+    [used]: disk.write(Buffer.from('used')),
+    [obsolete]: orphan,
+    [shared]: disk.write(Buffer.from('shared')),
+    [bad]: '@file:' + 'f'.repeat(64),
+    'Novels/site/1/3/index.html': disk.write(Buffer.from('<img src="file:///' + shared + '">')),
+    [prefix + 'custom.png']: disk.write(Buffer.from('custom')),
+  };
+  const recovery = { ...files };
+  disk.retireChapterImages(files, key, html);
+  assert.equal(Object.hasOwn(files, obsolete), false);
+  assert.equal(Object.hasOwn(files, bad), false);
+  assert.equal(files[shared], recovery[shared]);
+  assert.equal(files[used], recovery[used]);
+  assert.equal(files[prefix + 'custom.png'], recovery[prefix + 'custom.png']);
+  assert.equal(disk.read(orphan).toString(), 'old image');
+  disk.prune(files, recovery);
+  assert.equal(disk.read(orphan).toString(), 'old image');
+});
