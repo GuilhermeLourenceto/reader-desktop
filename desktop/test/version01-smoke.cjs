@@ -181,7 +181,7 @@ app.on('browser-window-created', (_event, win) => {
         "document.querySelector('.chapters-sentinel').scrollIntoView({block:'end'})",
       );
       await wait(
-        "document.querySelector('.chapter-page-error')?.textContent.includes('Falha simulada')",
+        "document.querySelector('.chapter-page-error')?.textContent.includes('Não foi possível concluir esta ação')",
       );
       await pause(400);
       assert.equal(

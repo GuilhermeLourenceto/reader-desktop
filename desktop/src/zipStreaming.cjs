@@ -382,6 +382,7 @@ async function localizeRemoteArchive(filename, workspace, progress, forceLocalSt
 
 async function importBackup({
   filename, contentDirectory, progress = () => {}, forceLocalStage = false,
+  deferCleanup = false,
 }) {
   const workspace = await fs.promises.mkdtemp(
     path.join(contentDirectory, '.reader-import-'),
@@ -534,7 +535,7 @@ async function importBackup({
     return restored;
   } finally {
     try {
-      if (!completed)
+      if (!completed && !deferCleanup)
         await new DiskFiles(contentDirectory).cleanupImported([...importedNewHashes]);
     } finally {
       await fs.promises.rm(workspace, { recursive: true, force: true });

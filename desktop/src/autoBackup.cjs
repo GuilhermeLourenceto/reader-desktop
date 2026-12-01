@@ -56,8 +56,7 @@ function managedFiles(status, folder) {
   status.managed[folder] = unique;
   return unique;
 }
-function prune(status, folder) {
-  const entries = managedFiles(status, folder);
+function prune(status, folder, entries = managedFiles(status, folder)) {
   const excess = Math.max(0, entries.length - KEEP);
   if (!excess) return false;
   let changed = false;
@@ -115,17 +114,27 @@ function createAutoBackupManager({ dataDirectory, getState, contentDirectory, ex
       // Retry unfinished retention even when no new backup is due.
       const previouslyManaged = JSON.stringify(status.managed || {});
       const previousRegistryVersion = status.ownershipRegistryVersion;
-      managedFiles(status, folder);
-      const removed = prune(status, folder);
-      if (removed || JSON.stringify(status.managed) !== previouslyManaged || previousRegistryVersion !== 2)
+      // Remember the exact archive associated with the last fingerprint.
+      // Older ownership registers stored only the ordered list.
+      const previousLastName = status.lastName;
+      const lastName = previousLastName ||
+        (status.folder === folder && status.ownershipRegistryVersion === 2 &&
+          Array.isArray(status.managed?.[folder]) ? status.managed[folder].at(-1)?.name : null);
+      if (lastName && !status.lastName) status.lastName = lastName;
+      const entries = managedFiles(status, folder);
+      const removed = prune(status, folder, entries);
+      if (removed || JSON.stringify(status.managed) !== previouslyManaged ||
+          previousRegistryVersion !== 2 || status.lastName !== previousLastName)
         writeStatus(statusPath, status);
 
       const instant = now();
+      const lastExists = folder === status.folder && entries.some(entry => entry.name === lastName);
+      // Check the time gate before serializing/hashing a potentially huge
+      // library. If the most recent archive disappeared, replace it now.
+      if (lastExists && frequency !== 'launch' && Number.isFinite(status.at) &&
+          instant >= status.at && instant - status.at < HOURS[frequency] * 60 * 60 * 1000) return false;
       const fingerprint = createHash('sha256').update(JSON.stringify(state)).digest('hex');
-      if (fingerprint === status.fingerprint && folder === status.folder) return false;
-      if (frequency !== 'launch' && Number.isFinite(status.at) &&
-          instant >= status.at && instant - status.at < HOURS[frequency] * 60 * 60 * 1000 &&
-          folder === status.folder) return false;
+      if (lastExists && fingerprint === status.fingerprint) return false;
 
       const name = availableName(folder, instant);
       filename = path.join(folder, name);
@@ -145,7 +154,7 @@ function createAutoBackupManager({ dataDirectory, getState, contentDirectory, ex
       // Record ownership before deleting anything. If recording fails, remove
       // only this new archive and preserve the previous valid five.
       const next = {
-        ...status, at: instant, folder, fingerprint,
+        ...status, at: instant, folder, fingerprint, lastName: name,
         managed: {
           ...status.managed,
           [folder]: [...managedFiles(status, folder), {

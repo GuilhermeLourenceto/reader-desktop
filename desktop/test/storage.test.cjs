@@ -5,6 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {
   DiskFiles,
+  createChapterStaging,
   readState,
   writeState,
   validateState,
@@ -254,4 +255,139 @@ test('pruning retains every recovery snapshot even when the same path refers to 
   assert.deepEqual(revisions.map(reference => store.read(reference).toString()),
     ['current', 'previous', 'pending', 'before restore', 'older restore']);
   assert.throws(() => store.read(unused), /ENOENT/);
+});
+
+test('normal content storage supports a user-selected directory link', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-linked-content-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const target = path.join(root, 'other-drive');
+  const link = path.join(root, 'content');
+  fs.mkdirSync(target);
+  try {
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    if (error.code === 'EPERM' || error.code === 'EACCES') {
+      t.skip('Creating a directory link requires additional permission');
+      return;
+    }
+    throw error;
+  }
+  const store = new DiskFiles(link);
+  const reference = store.write(Buffer.from('linked chapter'));
+  assert.equal(store.read(reference).toString(), 'linked chapter');
+  assert.equal(fs.readFileSync(path.join(target, reference.slice(6)), 'utf8'), 'linked chapter');
+});
+
+test('retire only obsolete chapter image references, preserving cross-chapter links and recovery blobs', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-retired-images-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const prefix = 'Novels/site/1/2/';
+  const key = prefix + 'index.html';
+  const used = prefix + '0.b64.png';
+  const obsolete = prefix + '1.b64.png';
+  const shared = prefix + '2.b64.png';
+  const bad = prefix + '3.b64.png';
+  const orphan = disk.write(Buffer.from('old image'));
+  const html = '<img src="file:///' + used + '">';
+  const files = {
+    [key]: disk.write(Buffer.from(html)),
+    [used]: disk.write(Buffer.from('used')),
+    [obsolete]: orphan,
+    [shared]: disk.write(Buffer.from('shared')),
+    [bad]: '@file:' + 'f'.repeat(64),
+    'Novels/site/1/3/index.html': disk.write(Buffer.from('<img src="file:///' + shared + '">')),
+    [prefix + 'custom.png']: disk.write(Buffer.from('custom')),
+  };
+  const recovery = { ...files };
+  disk.retireChapterImages(files, key, html);
+  assert.equal(Object.hasOwn(files, obsolete), false);
+  assert.equal(Object.hasOwn(files, bad), false);
+  assert.equal(files[shared], recovery[shared]);
+  assert.equal(files[used], recovery[used]);
+  assert.equal(files[prefix + 'custom.png'], recovery[prefix + 'custom.png']);
+  assert.equal(disk.read(orphan).toString(), 'old image');
+  disk.prune(files, recovery);
+  assert.equal(disk.read(orphan).toString(), 'old image');
+});
+
+test('image retirement keeps a damaged slot still referenced by another chapter', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-shared-damaged-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const key = 'Novels/site/1/2/index.html';
+  const image = 'Novels/site/1/2/0.b64.png';
+  const missing = '@file:' + 'a'.repeat(64);
+  const html = '<p>New revision</p>';
+  const files = {
+    [key]: disk.write(Buffer.from(html)),
+    [image]: missing,
+    'Novels/site/1/3/index.html': disk.write(Buffer.from('<img src="file:///' + image + '">')),
+  };
+  disk.retireChapterImages(files, key, html);
+  assert.equal(files[image], missing);
+});
+
+test('large-library image retirement skips disk reads before exceeding the scan budget', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-retirement-budget-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const key = 'Novels/site/1/2/index.html';
+  const image = 'Novels/site/1/2/0.b64.png';
+  const html = '<p>chapter</p>';
+  const files = { [key]: 'chapter', [image]: 'image' };
+  for (let id = 3; id < 516; id++) files['Novels/site/1/' + id + '/index.html'] = 'chapter';
+  let reads = 0;
+  disk.read = () => { reads++; return Buffer.from(html); };
+  disk.size = () => { reads++; return html.length; };
+  disk.retireChapterImages(files, key, html);
+  assert.equal(reads, 0);
+  assert.equal(files[image], 'image');
+});
+
+test('many staged images publish a single metadata commit and do not retain image buffers', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-chapter-stage-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const key = 'Novels/site/1/2/index.html';
+  const prefix = key.slice(0, -'index.html'.length);
+  let state = { files: { [key]: disk.write(Buffer.from('old')) } };
+  let commits = 0;
+  const tx = createChapterStaging({ diskFiles: disk, getState: () => state,
+    commit: next => { commits++; state = next; } });
+  const token = tx.begin(key);
+  for (let i = 0; i < 40; i++)
+    tx.stage(prefix + i + '.b64.png', { token, data: Buffer.from('image ' + i).toString('base64') });
+  assert.equal(commits, 0);
+  assert.equal(Object.keys(state.files).length, 1);
+  const html = Array.from({ length: 40 }, (_, i) => '<img src="file:///' + prefix + i + '.b64.png">').join('');
+  tx.publish(key, { token, html, complete: true });
+  assert.equal(commits, 1);
+  assert.equal(Object.keys(state.files).length, 41);
+  assert.equal(disk.read(state.files[prefix + '39.b64.png']).toString(), 'image 39');
+  const cancelled = tx.begin(key);
+  tx.stage(prefix + '40.b64.png', { token: cancelled, data: Buffer.from('unused').toString('base64') });
+  tx.abort(key, cancelled);
+  assert.equal(commits, 1);
+  assert.equal(Object.hasOwn(state.files, prefix + '40.b64.png'), false);
+  assert.throws(() => tx.publish(key, { token: cancelled, html, complete: true }), /transaction/);
+});
+
+test('staged publication refuses to overwrite a concurrent chapter or image revision', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-chapter-conflict-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const key = 'Novels/site/1/2/index.html';
+  const image = 'Novels/site/1/2/0.b64.png';
+  let state = { files: { [key]: disk.write(Buffer.from('old')) } };
+  let commits = 0;
+  const tx = createChapterStaging({ diskFiles: disk, getState: () => state,
+    commit: next => { commits++; state = next; } });
+  const token = tx.begin(key);
+  tx.stage(image, { token, data: Buffer.from('staged').toString('base64') });
+  state = { files: { ...state.files, [image]: disk.write(Buffer.from('concurrent')) } };
+  assert.throws(() => tx.publish(key, { token, html: 'new', complete: true }), /slot changed/);
+  assert.equal(commits, 0);
+  assert.equal(disk.read(state.files[image]).toString(), 'concurrent');
+  tx.abort(key, token);
 });

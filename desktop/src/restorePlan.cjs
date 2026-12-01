@@ -31,7 +31,8 @@ function allocateIds(existing, incoming) {
 }
 
 function planRestore(current, restored, importFiles = files => files,
-  rewriteHtml = (_name, value) => value, canKeepLocal = () => true) {
+  rewriteHtml = (_name, value) => value, canKeepLocal = () => true,
+  inspectAssets = () => undefined) {
   const { state: backup, sections } = restored;
   const missing = new Set(restored.missingSections || []);
   const restoreLibrary = sections.library && !missing.has('library');
@@ -42,6 +43,7 @@ function planRestore(current, restored, importFiles = files => files,
   const localChapters = new Map();
   const replacedHtml = new Set();
   const differentLocalHtml = new Set();
+  const changedAssets = new Set();
 
   if (restoreLibrary) {
     const allocateNovel = allocateIds(
@@ -179,15 +181,8 @@ function planRestore(current, restored, importFiles = files => files,
   // Select the HTML revision before its images, regardless of ZIP entry order.
   for (const { name, value, target, mapping, pluginId } of candidates) {
     if (!name.endsWith('/index.html')) continue;
-    if (Object.hasOwn(next.files, target)) {
-      if (next.files[target] === value) continue;
-      if (canKeepLocal(target, next.files[target])) {
-        differentLocalHtml.add(target);
-        continue;
-      }
-    }
     let content = value;
-    if (name.endsWith('/index.html')) {
+    {
       // Build a novel's mapping once, not once per downloaded chapter.
       // The same mapping is passed to every HTML belonging to that novel.
       if (!mapping.replacements) {
@@ -200,6 +195,15 @@ function planRestore(current, restored, importFiles = files => files,
             );
       }
       if (mapping.replacements.size) content = rewriteHtml(name, value, mapping.replacements);
+    }
+    // Compare after rewriting paths: equivalent Android and Desktop HTML
+    // may use different numeric IDs. Do not mistake that for a new revision.
+    if (Object.hasOwn(next.files, target)) {
+      if (next.files[target] === content) continue;
+      if (canKeepLocal(target, next.files[target])) {
+        differentLocalHtml.add(target);
+        continue;
+      }
     }
     next.files[target] = content;
     replacedHtml.add(target);
@@ -214,6 +218,7 @@ function planRestore(current, restored, importFiles = files => files,
     if (Object.hasOwn(next.files, target) && !replacedHtml.has(htmlKey) &&
         (next.files[target] === value || canKeepLocal(target, next.files[target]))) continue;
     next.files[target] = value;
+    if (htmlKey) changedAssets.add(htmlKey);
   }
 
   if (restoreLibrary) {
@@ -241,6 +246,12 @@ function planRestore(current, restored, importFiles = files => files,
           else delete result.desktopAssetsCached;
         } else if (!present && Object.hasOwn(result, 'desktopAssetsCached')) {
           result.desktopAssetsCached = false;
+        }
+        // Inspect only chapters whose HTML or asset slots actually changed.
+        // A metadata-only restore must not trigger a library-wide disk scan.
+        if (downloaded && (replacedHtml.has(key) || changedAssets.has(key))) {
+          const complete = inspectAssets(key, next.files);
+          if (typeof complete === 'boolean') result.desktopAssetsCached = complete;
         }
         return result;
       }),

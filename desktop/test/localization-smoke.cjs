@@ -203,8 +203,11 @@ app.on('browser-window-created', (_, win) => {
         await click(t('Diagnósticos', code));
         await wait("document.querySelector('.diagnostics-panel') && !document.querySelector('.diagnostics-panel [role=status]')");
         await js("window.desktop.diagnostics.report({level:'error',code:'LOCALE-DIAG-TEST',operation:'reader',message:'Localization fixture'})");
-        await click(t('Atualizar', code));
-        await wait("document.querySelector('.diagnostics-entry-summary strong')");
+        // Japanese (and potentially other locales) can give the navigation
+        // and refresh buttons the same translated name.
+        await wait("document.querySelector('.diagnostics-history-heading button:not(:disabled)')");
+        await js("document.querySelector('.diagnostics-history-heading button').click()");
+        await wait("document.querySelector('.diagnostics-panel .diagnostics-entry-summary strong')");
         assert.equal(
           await js("document.querySelector('.diagnostics-entry-summary strong').textContent.trim()"),
           t('Problema no leitor', code),

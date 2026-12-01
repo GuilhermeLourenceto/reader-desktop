@@ -19,14 +19,16 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
   DiskFiles,
+  createChapterStaging,
   validateState,
   writeState,
   readState,
 } = require('./storage.cjs');
 const { emptyState, safePath } = require('./backup.cjs');
 const { backupJob, isBackupJobActive } = require('./backupJobs.cjs');
-const { sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset } = require('./infrastructure/resetData.cjs');
+const { sameStoragePath, sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset } = require('./infrastructure/resetData.cjs');
 const { planRestore, rewriteOfflineReferences } = require('./restorePlan.cjs');
+const { Parser: HtmlParser } = require('htmlparser2');
 const { createAutoBackupManager } = require('./autoBackup.cjs');
 const { createDiagnostics } = require('./infrastructure/diagnostics.cjs');
 const { validateNetworkUrl } = require('./infrastructure/networkPolicy.cjs');
@@ -126,7 +128,7 @@ function register(name, handler) {
         'source-login': ['source', 'SRC-LOGIN-FAILED'],
       };
       const selected = operations[name] ||
-        (name === 'file' && ['write', 'writeBase64', 'remove', 'removeTree'].includes(args[0])
+        (name === 'file' && ['write', 'writeChapter', 'writeBase64', 'remove', 'removeTree', 'stageImage', 'publishChapter'].includes(args[0])
           ? ['storage', 'STO-FILE-FAILED'] : null);
       if (selected) {
         const code = /CRC/i.test(error?.message || '') &&
@@ -153,7 +155,7 @@ app
           profile, browserRoot,
           clearSessions: async (paths) => {
             const defaultSession = session.defaultSession;
-            if (path.relative(browserRoot, defaultSession.getStoragePath()) !== '')
+            if (!sameStoragePath(browserRoot, defaultSession.getStoragePath()))
               throw new Error('Unexpected browser storage path');
             const sessions = [defaultSession, ...paths.map(directory =>
               resetSessionForPath(session, browserRoot, directory),
@@ -206,6 +208,7 @@ app
       commit({ ...state, settings: { ...state.settings, desktopOnboardingCompleted: true } });
     }
     diskFiles = new DiskFiles(path.join(app.getPath('userData'), 'content'));
+    const chapterStaging = createChapterStaging({ diskFiles, getState: () => state, commit });
     automaticBackup = createAutoBackupManager({
       dataDirectory: app.getPath('userData'),
       getState: () => state,
@@ -389,6 +392,7 @@ app
       }
     });
     mainWindow.webContents.on('render-process-gone', (_event, details) => {
+      chapterStaging.clear();
       if (resetting) return;
       if (details.reason !== 'clean-exit')
         report('error', 'UI-RENDER-GONE', 'interface', 'Processo da interface encerrado: ' + details.reason);
@@ -509,7 +513,20 @@ app
       safePath(name);
       if (!/^(Plugins|Novels|Covers)\/.+/.test(name))
         throw new Error('Pasta inválida');
+      if (action === 'beginChapter') return chapterStaging.begin(name);
+      if (action === 'stageImage') return chapterStaging.stage(name, content);
+      if (action === 'publishChapter') return chapterStaging.publish(name, content);
+      if (action === 'abortChapter') return chapterStaging.abort(name, content);
       if (action === 'exists') return Object.hasOwn(state.files, name);
+      // Integrity-only callers do not need the Base64 payload in the renderer.
+      if (action === 'verify') {
+        if (!Object.hasOwn(state.files, name)) return false;
+        try { return diskFiles.read(state.files[name]).length > 0; }
+        catch (error) {
+          if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') return false;
+          throw error;
+        }
+      }
       if (action === 'readBase64')
         return Object.hasOwn(state.files, name)
           ? diskFiles.read(state.files[name]).toString('base64')
@@ -517,9 +534,10 @@ app
       if (action === 'removeTree') {
         if (!/^Novels\/[^/]+\/\d+\/\d+$/.test(name))
           throw new Error('Pasta de capítulo inválida');
+        const keys = Object.keys(state.files).filter(key => key.startsWith(name + '/'));
+        if (!keys.length) return;
         const files = { ...state.files };
-        for (const key of Object.keys(files))
-          if (key.startsWith(name + '/')) delete files[key];
+        for (const key of keys) delete files[key];
         commit({ ...state, files });
         return;
       }
@@ -530,22 +548,35 @@ app
           throw new Error('Arquivo não encontrado');
         return diskFiles.read(state.files[name]).toString('utf8');
       }
-      const files = { ...state.files };
+      let reference;
       if (
-        action === 'write' &&
+        (action === 'write' ||
+          (action === 'writeChapter' && /^Novels\/[^/]+\/\d+\/\d+\/index\.html$/.test(name))) &&
         typeof content === 'string' &&
         content.length < 20 * 1024 * 1024
-      )
-        files[name] = diskFiles.write(Buffer.from(content));
-      else if (
+      ) {
+        reference = diskFiles.write(Buffer.from(content));
+      } else if (
         action === 'writeBase64' &&
         typeof content === 'string' &&
         content.length < 28 * 1024 * 1024 &&
         /^[A-Za-z0-9+/]*={0,2}$/.test(content)
       )
-        files[name] = diskFiles.write(Buffer.from(content, 'base64'));
-      else if (action === 'remove') delete files[name];
-      else throw new Error('Operação inválida');
+        reference = diskFiles.write(Buffer.from(content, 'base64'));
+      else if (action !== 'remove') throw new Error('Operação inválida');
+      // DiskFiles.write has already verified/repaired the blob. A no-op
+      // logical write need not serialize, fsync and copy the entire library.
+      if (action === 'remove' && !Object.hasOwn(state.files, name)) return;
+      if (action !== 'remove' && action !== 'writeChapter' &&
+          state.files[name] === reference) return;
+      const files = { ...state.files };
+      if (action === 'remove') delete files[name];
+      else files[name] = reference;
+      if (action === 'writeChapter') {
+        diskFiles.retireChapterImages(files, name, content);
+        if (state.files[name] === reference &&
+            Object.keys(files).length === Object.keys(state.files).length) return;
+      }
       commit({ ...state, files });
     });
     const sourceSessions = new Map();
@@ -777,10 +808,12 @@ app
       if (result.canceled) return null;
       const restored = await backupJob({
         action: 'import',
+        // Shared blobs may be used by concurrent operations or recovery
+        // snapshots. Only prune at the next exclusive startup.
+        deferCleanup: true,
         contentDirectory: diskFiles.directory,
         filename: result.filePaths[0],
       });
-      try {
       const missingSectionNames = {
         categories: ui('categorias'),
         settings: ui('configurações'),
@@ -805,6 +838,54 @@ app
         ) + missingInfo,
       });
       if (confirmation.response !== 1) return null;
+      const checkedReferences = new Map();
+      const canKeepLocal = (_name, reference) => {
+        if (checkedReferences.has(reference)) return checkedReferences.get(reference);
+        try {
+          diskFiles.read(reference);
+          checkedReferences.set(reference, true);
+          return true;
+        } catch (error) {
+          if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') {
+            checkedReferences.set(reference, false);
+            return false;
+          }
+          throw error;
+        }
+      };
+      const inspectAssets = (key, files) => {
+        // Read and verify the HTML once; retain only its validation result,
+        // never the full HTML or image bytes across a large restore.
+        let html;
+        try {
+          html = diskFiles.read(files[key]).toString('utf8');
+          checkedReferences.set(files[key], true);
+        } catch (error) {
+          if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') {
+            checkedReferences.set(files[key], false);
+            return false;
+          }
+          throw error;
+        }
+        const sources = new Set();
+        const parser = new HtmlParser({
+          onopentag(name, attrs) {
+            if (name === 'img' && Object.hasOwn(attrs, 'src')) sources.add(attrs.src);
+          },
+        });
+        parser.end(html);
+        for (const src of sources) {
+          if (/^data:image\//i.test(src)) continue;
+          const marker = src.indexOf('/Novels/');
+          // Mirror the reader's resolution of local file URLs. Relative
+          // or remote URLs are not evidence of a fully cached image.
+          if (!/^file:/i.test(src) || marker < 0) return false;
+          const imageKey = src.slice(marker + 1);
+          if (!Object.hasOwn(files, imageKey) || !canKeepLocal(imageKey, files[imageKey]))
+            return false;
+        }
+        return true;
+      };
       const { next, changed } = planRestore(
         state,
         restored,
@@ -813,17 +894,8 @@ app
           const html = diskFiles.read(reference).toString('utf8');
           return diskFiles.write(Buffer.from(rewriteOfflineReferences(html, replacements), 'utf8'));
         },
-        (_name, reference) => {
-          try {
-            diskFiles.read(reference);
-            return true;
-          } catch (error) {
-            // Only a missing/corrupt blob is safe to replace. Permission or
-            // other I/O errors must abort rather than discard local data.
-            if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') return false;
-            throw error;
-          }
-        },
+        canKeepLocal,
+        inspectAssets,
       );
       // A full no-op restore should not rewrite library.json or its recovery
       // copy, reload the UI, or replace a useful before-restore.json.
@@ -833,19 +905,8 @@ app
         state,
       );
       commit(next);
+      // Unused imported hashes are pruned on the next exclusive startup.
       return publicState(true);
-      } finally {
-        // A large Android ZIP may contain gigabytes of offline chapters.
-        // If the user cancels, or restoration fails, remove only blobs
-        // introduced by this import and not referenced by the current library.
-        try {
-          await diskFiles.cleanupImported(restored.newBlobHashes, state.files);
-        } catch (error) {
-          // Cleanup failure must not hide a committed restore from the UI,
-          // which could otherwise continue saving its pre-restore snapshot.
-          report('warning', 'BKP-IMPORT-FAILED', 'restore', error?.message || 'Import cleanup failed');
-        }
-      }
     });
     const backupTimer = setInterval(() => void automaticBackup.check(), 5 * 60 * 1000);
     mainWindow.on('closed', () => clearInterval(backupTimer));

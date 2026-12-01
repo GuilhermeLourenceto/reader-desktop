@@ -487,3 +487,42 @@ test('different retained HTML never gets numbered images from another revision',
   assert.equal(Object.hasOwn(next.files, image), false);
   assert.equal(next.novels[0].chapters[0].desktopAssetsCached, false);
 });
+
+test('equivalent HTML with remapped Android IDs can recover a missing local image', () => {
+  const current = oldState();
+  const key = 'Novels/site/4/10/index.html';
+  const image = 'Novels/site/4/10/0.b64.png';
+  current.files[key] = '<img src="file:///Novels/site/4/10/0.b64.png">';
+  const incoming = structuredClone(current);
+  incoming.novels[0].id = 44;
+  incoming.novels[0].chapters[0].id = 100;
+  incoming.files = {
+    'Novels/site/44/100/index.html': '<img src="file:///Novels/site/44/100/0.b64.png">',
+    'Novels/site/44/100/0.b64.png': 'image bytes',
+  };
+  const { next } = planRestore(current, restore(incoming), x => x,
+    (_name, html, replacements) => rewriteOfflineReferences(html, replacements));
+  assert.equal(next.files[key], current.files[key]);
+  assert.equal(next.files[image], 'image bytes');
+});
+
+test('restore recalculates asset completeness only for chapters whose files changed', () => {
+  const current = oldState();
+  const key = 'Novels/site/4/10/index.html';
+  const image = 'Novels/site/4/10/0.b64.png';
+  current.novels[0].chapters[0].desktopAssetsCached = false;
+  const incoming = structuredClone(current);
+  incoming.files[image] = 'recovered image';
+  const inspected = [];
+  const inspect = (name, files) => {
+    inspected.push(name);
+    return Object.hasOwn(files, image);
+  };
+  const { next } = planRestore(current, restore(incoming), x => x,
+    (_name, value) => value, () => true, inspect);
+  assert.equal(next.novels[0].chapters[0].desktopAssetsCached, true);
+  assert.deepEqual(inspected, [key]);
+  inspected.length = 0;
+  planRestore(next, restore(next), x => x, (_name, value) => value, () => true, inspect);
+  assert.deepEqual(inspected, []);
+});

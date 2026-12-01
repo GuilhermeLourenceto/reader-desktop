@@ -35,6 +35,42 @@ function sourcePartitionName(id) {
   return 'persist:lnreader-source-' + id.toLowerCase();
 }
 
+// Windows native realpath expands DOS short names (for example RUNNER~1).
+// The JS realpath implementation may preserve that alias. Compare native
+// paths and inspect only the prefixes whose spelling actually changes:
+// unrelated system ancestors can have restrictive ACLs. A junction or
+// symlink is still not an authorization to delete its destination.
+function sameStoragePath(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  if (path.relative(left, right) === '') return true;
+  if (process.platform !== 'win32') return false;
+  try {
+    const canonical = value => {
+      const absolute = path.resolve(value);
+      const resolved = fs.realpathSync.native(absolute);
+      const root = path.parse(absolute).root;
+      const resolvedRoot = path.parse(resolved).root;
+      if (path.relative(root, resolvedRoot) !== '') return null;
+      const originalParts = absolute.slice(root.length).split(path.sep).filter(Boolean);
+      const resolvedParts = resolved.slice(resolvedRoot.length).split(path.sep).filter(Boolean);
+      if (originalParts.length !== resolvedParts.length) return null;
+      let prefix = root;
+      for (let index = 0; index < originalParts.length; index++) {
+        prefix = path.join(prefix, originalParts[index]);
+        if (originalParts[index].toLowerCase() === resolvedParts[index].toLowerCase()) continue;
+        const info = fs.lstatSync(prefix);
+        if (!info.isDirectory() || info.isSymbolicLink()) return null;
+        // A changed component must be a DOS 8.3 alias, not an arbitrary
+        // redirected path. Native resolution checks the actual destination.
+        if (!/~[0-9]+(?:\.[^.]*)?$/i.test(originalParts[index])) return null;
+      }
+      return resolved;
+    };
+    const a = canonical(left), b = canonical(right);
+    return !!a && !!b && path.relative(a, b) === '';
+  } catch { return false; }
+}
+
 function resetSessionForPath(session, browserRoot, directory) {
   const parts = path.relative(browserRoot, directory).split(path.sep);
   // The live browser root uses named contexts. Only legacy storage outside
@@ -42,7 +78,7 @@ function resetSessionForPath(session, browserRoot, directory) {
   const current = parts.length === 2 && parts[0] === 'Partitions' && PARTITION.test(parts[1])
     ? session.fromPartition('persist:' + parts[1].toLowerCase())
     : session.fromPath(directory);
-  if (path.relative(directory, current.getStoragePath()) !== '') unsafe(directory);
+  if (!sameStoragePath(directory, current.getStoragePath())) unsafe(directory);
   return current;
 }
 
@@ -156,7 +192,7 @@ async function inspectReset(profile, browserRoot, { browserHeaders = true } = {}
       if (root === profileRoot) unsafe(root);
       continue;
     }
-    if (path.relative(root, await fsp.realpath(root)) !== '') unsafe(root);
+    if (!sameStoragePath(root, process.platform === 'win32' ? fs.realpathSync.native(root) : await fsp.realpath(root))) unsafe(root);
     const isProfile = root === profileRoot;
     const device = rootInfo.dev;
     // The browser's data removal API may remove whole internal subdirectories.
@@ -242,7 +278,7 @@ async function completeReset({ profile, browserRoot, clearSessions, writeInitial
   for (const filename of plan.files) {
     const directory = path.dirname(filename);
     const dirInfo = await safeDirectory(directory);
-    if (!dirInfo || path.relative(directory, await fsp.realpath(directory)) !== '') unsafe(directory);
+    if (!dirInfo || !sameStoragePath(directory, process.platform === 'win32' ? fs.realpathSync.native(directory) : await fsp.realpath(directory))) unsafe(directory);
     const info = await getInfo(filename);
     if (!info) continue;
     await assertFile(filename, info, dirInfo.dev);
@@ -257,4 +293,4 @@ async function completeReset({ profile, browserRoot, clearSessions, writeInitial
   syncDirectory(profile);
 }
 
-module.exports = { sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset };
+module.exports = { sameStoragePath, sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset };

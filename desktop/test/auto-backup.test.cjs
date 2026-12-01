@@ -289,3 +289,27 @@ test('reset ownership removal preserves all old automatic archives during later 
   for (const [name, bytes] of old) assert.deepEqual(fs.readFileSync(path.join(f.folder, name)), bytes);
   assert.equal(f.listAuto().length, 10);
 });
+
+test('deleting the latest automatic backup recreates it even when data is unchanged and the interval is not due', async t => {
+  const f = fixture(t, '24'), manager = f.make();
+  assert.equal(await manager.check(), true);
+  f.advance(25 * 3600000);
+  f.setState({ ...f.state, novels: [{ id: 2 }] });
+  assert.equal(await manager.check(), true);
+  const older = f.jobs[0].filename;
+  const latest = f.jobs[1].filename;
+  fs.unlinkSync(latest);
+  assert.equal(await manager.check(), true);
+  assert.equal(f.jobs.length, 3);
+  assert.equal(fs.existsSync(older), true);
+  assert.equal(await manager.check(), false);
+});
+test('not-due automatic backup does not serialize the library', async t => {
+  const f = fixture(t, '24'), manager = f.make();
+  assert.equal(await manager.check(), true);
+  let serializations = 0;
+  const state = f.state;
+  f.setState({ ...state, toJSON() { serializations++; return state; } });
+  assert.equal(await manager.check(), false);
+  assert.equal(serializations, 0);
+});

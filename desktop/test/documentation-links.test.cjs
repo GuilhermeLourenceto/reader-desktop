@@ -11,7 +11,11 @@ const markdownLink = /!?\[[^\]]+\]\(([^)]+)\)/g;
 test('relative links in project markdown point to existing files or directories', () => {
   const broken = [];
   let inspected = 0;
+  // The standalone build uses a sparse checkout containing desktop/ only.
+  // Missing optional repository documentation must not fail that job.
+  // Still validate links in every directory that was actually checked out.
   for (const directory of directories) {
+    if (directory === path.join(root, '.github') && !fs.existsSync(directory)) continue;
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
       const filename = path.join(directory, entry.name);
@@ -25,6 +29,11 @@ test('relative links in project markdown point to existing files or directories'
         catch { broken.push(path.relative(root, filename) + ': invalid URL encoding'); continue; }
         inspected++;
         const target = path.resolve(path.dirname(filename), href);
+        // The standalone CI checkout deliberately omits .github. Only
+        // this known workflow link is exempt there, not other broken links.
+        if (!fs.existsSync(path.join(root, '.github')) &&
+            filename === path.join(root, 'desktop', 'README.md') &&
+            target === path.join(root, '.github', 'workflows', 'desktop.yml')) continue;
         if ((target !== root && !target.startsWith(root + path.sep)) || !fs.existsSync(target))
           broken.push(path.relative(root, filename) + ': ' + raw);
       }
