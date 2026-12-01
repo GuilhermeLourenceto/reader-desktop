@@ -21,6 +21,7 @@ const progress = () => {
     const restored = await importBackup({
       filename: workerData.filename,
       contentDirectory: workerData.contentDirectory, progress,
+      deferCleanup: workerData.deferCleanup === true,
     });
     parentPort.postMessage({ ok: true, restored });
   } else {
