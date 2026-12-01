@@ -631,3 +631,35 @@ test('reading another chapter remains cacheable while a different chapter downlo
   assert.equal(changes[0].chapters[0].isDownloaded, true);
   assert.equal(activity.current.reader, null);
 });
+
+test('deletion reserves all selected chapters and excludes a competing download until completion', async () => {
+  const downloading = ref(false);
+  const activity = ref({ active: new Set(), reader: null });
+  const calls = [], patches = [];
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const book = { id: 1, pluginId: 'fixture', chapters: [{ id: 2 }, { id: 3 }] };
+  const { deleteDownloads, startDownloads } = loadFeature('downloads/downloadActions.js', {}, {
+    window: { confirm: () => true, desktop: {
+      file: async (action, key) => {
+        calls.push([action, key]);
+        if (key.endsWith('/2')) await pending;
+      }, diagnostics: diag(),
+    } },
+  }).createDownloadActions({
+    downloading, offlineActivity: activity, cancelDownload: ref(false),
+    setNotice: () => {}, setDownloadProgress: () => {},
+    changeChapterRows: (...args) => patches.push(args),
+  });
+  const deletion = deleteDownloads(book, [2, 3]);
+  assert.equal(downloading.current, true);
+  assert.equal(activity.current.active.has('Novels/fixture/1/3/index.html'), true);
+  await startDownloads(book, [3]);
+  assert.deepEqual(calls, [['removeTree', 'Novels/fixture/1/2']]);
+  release();
+  await deletion;
+  assert.deepEqual(calls, [['removeTree', 'Novels/fixture/1/2'], ['removeTree', 'Novels/fixture/1/3']]);
+  assert.equal(patches.length, 2);
+  assert.equal(downloading.current, false);
+  assert.equal(activity.current.active.size, 0);
+});
