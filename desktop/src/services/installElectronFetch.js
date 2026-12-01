@@ -19,6 +19,7 @@ export function installElectronFetch(isClosing) {
       headers: Object.fromEntries(request.headers),
       body,
       requestId,
+      ...(init?.sourceId ? { sourceId: init.sourceId } : {}),
     });
     request.signal.addEventListener('abort', cancel, { once: true });
     let result;
