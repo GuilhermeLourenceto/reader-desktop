@@ -9,7 +9,7 @@ o painel de filtros oferece ordem inversa e ordenação por nome/número.
 As opções para definir a direção
 da fonte e ler desde o início também ficam nesse painel. O código Android antigo continua acessível no histórico Git; a `main` agora contém somente o projeto Desktop.
 
-Versão declarada no código: **0.4.6 Beta (Windows e Linux)**. Ainda não foi publicada uma versão Stable. Consulte o [histórico de versões](CHANGELOG.md).
+Versão declarada no código: **0.4.7 Beta (Windows e Linux)**. Ainda não foi publicada uma versão Stable. Consulte o [histórico de versões](CHANGELOG.md).
 
 ## Capturas de tela
 

@@ -1,14 +1,17 @@
 # Histórico de versões
 
-## Em desenvolvimento — ainda não publicado
+## 0.4.7 Beta — estabilidade, desempenho e compatibilidade offline
 
-- Restauração offline mais segura: preservação de revisões locais válidas, recuperação de arquivos danificados e remapeamento de IDs e referências.
-- Downloads de imagens com a sessão da fonte, proteção contra concorrência e publicação de referências por capítulo em uma única gravação dos metadados.
-- Menos serializações, verificações e tráfego IPC redundantes; backup automático recria a última cópia quando ausente.
-- Correções de redefinição de dados no Windows, diagnósticos e testes de integração.
-- Preparação da distribuição: compilação sem publicação automática, verificações de compatibilidade e checklist de release.
+- Navegação das configurações reorganizada; redefinição segura do perfil com preservação de backups ZIP, recuperação de interrupções e limpeza das sessões isoladas de fontes.
+- Restauração offline mais segura: preservação de revisões locais válidas, recuperação de arquivos danificados, remapeamento de IDs e referências de imagens, proteção das cópias de recuperação.
+- Downloads de imagens com a sessão da fonte; controle de concorrência por capítulo; publicação das referências e do HTML em uma única gravação dos metadados por capítulo, reduzindo trabalho de disco e CPU.
+- Atualizações de capítulos offline preservam a cópia anterior quando a nova revisão não está completa; validação de imagens evita tráfego IPC em Base64 quando apenas a integridade precisa ser verificada.
+- Menos serializações e atualizações de estado redundantes; backup automático recria a cópia mais recente quando ausente. Correções de progresso, marcadores, paginação e avisos da fila.
+- Correções no Windows para caminhos curtos, redefinição e diagnósticos; preservação do suporte a pastas vinculadas a outros discos no armazenamento normal.
+- Melhorias de tradução, avisos de falha e diagnóstico de fontes. SDK original e formato de backup LNReader preservados; sites externos podem exigir autenticação ou apresentar indisponibilidade.
+- Build sem publicação automática, checklist de lançamento e novos testes de regressão. A versão candidata anterior ao incremento passou nos seis jobs de CI; testes locais com biblioteca sintética de 10.000 obras e 203.180 capítulos e 35 capturas reais do Electron.
 
-O número da próxima versão e sua publicação dependem de decisão explícita do mantenedor. Consulte [o checklist de preparação](docs/RELEASE-CHECKLIST.md).
+**Status:** Beta. A compatibilidade com todas as fontes não é garantida. Consulte [o checklist de preparação](docs/RELEASE-CHECKLIST.md).
 
 ## 0.4.6 Beta — correções de localização e estabilidade
 

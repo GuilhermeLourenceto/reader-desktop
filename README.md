@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/GuilhermeLourenceto/reader-desktop/releases"><img src="https://img.shields.io/badge/vers%C3%A3o-0.4.6%20Beta-6479be?style=flat-square" alt="Versão 0.4.6 Beta" /></a>
+  <a href="https://github.com/GuilhermeLourenceto/reader-desktop/releases"><img src="https://img.shields.io/badge/vers%C3%A3o-0.4.7%20Beta-6479be?style=flat-square" alt="Versão 0.4.7 Beta" /></a>
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux-x64-2b3448?style=flat-square" alt="Windows e Linux x64" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT-367c69?style=flat-square" alt="Licença MIT" /></a>
 </p>
@@ -56,7 +56,7 @@ Inspirado pelo ecossistema do [LNReader](https://github.com/LNReader/lnreader), 
 
 ## Download
 
-A versão declarada no código-fonte (`desktop/package.json`) é **0.4.6 Beta**. Para baixar instaladores, consulte a página de lançamentos **quando houver artefatos publicados**. A versão do código não garante que um instalador correspondente esteja disponível:
+A versão declarada no código-fonte (`desktop/package.json`) é **0.4.7 Beta**. Para baixar instaladores, consulte a página de lançamentos **quando houver artefatos publicados**. A versão do código não garante que um instalador correspondente esteja disponível:
 
 <p align="center">
   <a href="https://github.com/GuilhermeLourenceto/reader-desktop/releases"><strong>Ver releases e baixar o Reader Desktop</strong></a>
