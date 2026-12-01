@@ -23,8 +23,14 @@ function loadFeature(file, overrides = {}, globals = {}) {
     if (!Object.hasOwn(deps, name)) throw Error('Unmocked import: ' + name);
     return deps[name];
   };
+  const win = globals.window;
+  // The main-process storage tests cover the additional atomic retirement
+  // behavior. Existing fixtures observe the underlying logical HTML write.
+  const wrappedWindow = win?.desktop?.file ? { ...win, desktop: { ...win.desktop,
+    file: (action, ...args) => win.desktop.file(action === 'writeChapter' ? 'write' : action, ...args),
+  } } : win;
   new Function('module', 'exports', 'require', 'window', 'DOMParser', 'fetch', 'requestAnimationFrame', code)(
-    module, module.exports, requireMock, globals.window, globals.DOMParser, globals.fetch, globals.requestAnimationFrame,
+    module, module.exports, requireMock, wrappedWindow, globals.DOMParser, globals.fetch, globals.requestAnimationFrame,
   );
   return module.exports;
 }
@@ -550,4 +556,78 @@ test('a download completed while the reader awaited a source cannot be replaced 
   assert.deepEqual(actions, ['tryRead']);
   assert.equal(changes[0].chapters[0].isDownloaded, true);
   assert.equal(changes[0].chapters[0].desktopAssetsCached, true);
+});
+
+test('explicit offline refresh replaces the old HTML only after every new image succeeds', async () => {
+  const old = '<p>old chapter</p>';
+  const fresh = '<img src="https://example.org/new.png">';
+  const key = 'Novels/fixture/1/2/index.html';
+  const files = new Map([[key, old], ['Novels/fixture/1/2/0.b64.png', 'old bytes']]);
+  const patches = [];
+  let fail = true;
+  class Parser {
+    parseFromString() {
+      const attrs = { src: 'https://example.org/new.png' };
+      const image = { getAttribute: name => attrs[name] || null,
+        setAttribute: (name, value) => { attrs[name] = value; } };
+      return { body: { textContent: '', get innerHTML() { return '<img src="' + attrs.src + '">'; } },
+        querySelectorAll: selector => selector === 'img[src]' ? [image] : [],
+        querySelector: () => image };
+    }
+  }
+  const { refreshOfflineChapter } = loadFeature('downloads/downloadActions.js', {}, {
+    DOMParser: Parser,
+    fetch: async () => ({ ok: !fail, status: fail ? 500 : 200,
+      arrayBuffer: async () => new Uint8Array([1]).buffer }),
+    window: { desktop: { file: async (action, name, value) => {
+      if (action === 'exists') return files.has(name);
+      if (action === 'readBase64' || action === 'tryRead') return files.get(name);
+      if (action === 'writeBase64' || action === 'write') files.set(name, value);
+      if (action === 'remove') files.delete(name);
+    }, diagnostics: diag() } },
+  }).createDownloadActions({
+    downloading: ref(false), cancelDownload: ref(false), setNotice: () => {},
+    setDownloadProgress: () => {}, changeChapterRows: (...args) => patches.push(args),
+    offlineActivity: ref({ active: new Set(), reader: null }),
+  });
+  const chapter = { id: 2, path: '/chapter', isDownloaded: true, desktopAssetsCached: true };
+  const book = { id: 1, pluginId: 'fixture', chapters: [chapter] };
+  assert.equal(await refreshOfflineChapter(book, chapter, fresh), false);
+  assert.equal(files.get(key), old);
+  assert.deepEqual(patches, []);
+  fail = false;
+  assert.equal(await refreshOfflineChapter(book, chapter, fresh), true);
+  assert.match(files.get(key), /file:\/\/\/Novels\/fixture\/1\/2\/1\.b64\.png/);
+  assert.equal(files.get('Novels/fixture/1/2/0.b64.png'), 'old bytes');
+  assert.deepEqual(patches, [[1, [2], { isDownloaded: true, desktopAssetsCached: true }]]);
+});
+
+test('reading another chapter remains cacheable while a different chapter downloads', async () => {
+  const actions = [], changes = [];
+  const book = { id: 1, pluginId: 'fixture', chapters: [{ id: 2, path: '/chapter' }] };
+  const activity = ref({ active: new Set(['Novels/fixture/9/8/index.html']), reader: null });
+  class Parser {
+    parseFromString() {
+      return { body: { textContent: 'Text', innerHTML: '<p>Text</p>' },
+        querySelectorAll: () => [], querySelector: () => null };
+    }
+  }
+  const sanitize = Object.assign(html => html, { defaults: { allowedTags: [], allowedAttributes: {} } });
+  const { loadChapter } = loadFeature('reader/chapterActions.js', {
+    'sanitize-html': sanitize,
+    '../../../vendor/lnreader/src/plugins/constants': { INSTALLED_PLUGINS_KEY: 'test' },
+    '../../sourceClient': { loadPlugin: async () => ({}), fetchChapter: async () => '<p>Text</p>' },
+  }, { DOMParser: Parser, window: { desktop: { file: async action => { actions.push(action); return null; },
+    diagnostics: diag() } } }).createChapterActions({
+    flushProgress: () => {}, current: ref({ novels: [book], settings: {}, files: {} }),
+    chapterLoadId: ref(0), restoringScroll: ref(false), pendingScroll: ref(null),
+    setReaderError: () => {}, setChapterLoading: () => {}, setHtml: () => {},
+    setNovelId: () => {}, setChapterId: () => {}, setView: () => {}, setReaderRevision: () => {},
+    setNotice: () => {}, changeNovel: novel => changes.push(novel),
+    downloading: ref(true), offlineActivity: activity,
+  });
+  await loadChapter(book, book.chapters[0]);
+  assert.deepEqual(actions, ['tryRead', 'write']);
+  assert.equal(changes[0].chapters[0].isDownloaded, true);
+  assert.equal(activity.current.reader, null);
 });
