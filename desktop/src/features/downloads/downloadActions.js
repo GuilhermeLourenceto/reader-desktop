@@ -168,6 +168,9 @@ export function createDownloadActions({
           let imageFailures = 0;
           const images = [...doc.querySelectorAll('img[src]')];
           let nextImageIndex = images.length;
+          // Keep only URLs and logical keys, not image buffers. Repeated
+          // image references need one successful fetch and one file write.
+          const downloadedUrls = new Map();
           setDownloadProgress((progress) =>
             progress?.novelId === book.id && progress.chapterId === chapter.id
               ? {
@@ -203,6 +206,12 @@ export function createDownloadActions({
                         src,
                         new URL(chapter.path, plugin?.site || book.path),
                       ).href;
+                  const previousImage = downloadedUrls.get(url);
+                  if (previousImage) {
+                    image.setAttribute('src', `file:///${previousImage}`);
+                    image.setAttribute('data-original-src', url);
+                    continue;
+                  }
                   const response = await fetch(url, {
                     ...plugin?.imageRequestInit,
                     sourceId: book.pluginId,
@@ -233,6 +242,7 @@ export function createDownloadActions({
                     await window.desktop.file('writeBase64', imagePath, base64);
                     newImagePaths.push(imagePath);
                   }
+                  downloadedUrls.set(url, imagePath);
                   image.setAttribute('src', `file:///${imagePath}`);
                   image.setAttribute('data-original-src', url);
                 } catch {
