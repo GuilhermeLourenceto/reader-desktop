@@ -29,6 +29,11 @@ test('relative links in project markdown point to existing files or directories'
         catch { broken.push(path.relative(root, filename) + ': invalid URL encoding'); continue; }
         inspected++;
         const target = path.resolve(path.dirname(filename), href);
+        // The standalone CI checkout deliberately omits .github. Only
+        // this known workflow link is exempt there, not other broken links.
+        if (!fs.existsSync(path.join(root, '.github')) &&
+            filename === path.join(root, 'desktop', 'README.md') &&
+            target === path.join(root, '.github', 'workflows', 'desktop.yml')) continue;
         if ((target !== root && !target.startsWith(root + path.sep)) || !fs.existsSync(target))
           broken.push(path.relative(root, filename) + ': ' + raw);
       }
