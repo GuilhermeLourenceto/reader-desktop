@@ -11,7 +11,11 @@ const markdownLink = /!?\[[^\]]+\]\(([^)]+)\)/g;
 test('relative links in project markdown point to existing files or directories', () => {
   const broken = [];
   let inspected = 0;
+  // The standalone build uses a sparse checkout containing desktop/ only.
+  // Missing optional repository documentation must not fail that job.
+  // Still validate links in every directory that was actually checked out.
   for (const directory of directories) {
+    if (directory === path.join(root, '.github') && !fs.existsSync(directory)) continue;
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
       const filename = path.join(directory, entry.name);
