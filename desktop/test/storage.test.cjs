@@ -5,6 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {
   DiskFiles,
+  createChapterStaging,
   readState,
   writeState,
   validateState,
@@ -342,4 +343,51 @@ test('large-library image retirement skips disk reads before exceeding the scan 
   disk.retireChapterImages(files, key, html);
   assert.equal(reads, 0);
   assert.equal(files[image], 'image');
+});
+
+test('many staged images publish a single metadata commit and do not retain image buffers', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-chapter-stage-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const key = 'Novels/site/1/2/index.html';
+  const prefix = key.slice(0, -'index.html'.length);
+  let state = { files: { [key]: disk.write(Buffer.from('old')) } };
+  let commits = 0;
+  const tx = createChapterStaging({ diskFiles: disk, getState: () => state,
+    commit: next => { commits++; state = next; } });
+  const token = tx.begin(key);
+  for (let i = 0; i < 40; i++)
+    tx.stage(prefix + i + '.b64.png', { token, data: Buffer.from('image ' + i).toString('base64') });
+  assert.equal(commits, 0);
+  assert.equal(Object.keys(state.files).length, 1);
+  const html = Array.from({ length: 40 }, (_, i) => '<img src="file:///' + prefix + i + '.b64.png">').join('');
+  tx.publish(key, { token, html, complete: true });
+  assert.equal(commits, 1);
+  assert.equal(Object.keys(state.files).length, 41);
+  assert.equal(disk.read(state.files[prefix + '39.b64.png']).toString(), 'image 39');
+  const cancelled = tx.begin(key);
+  tx.stage(prefix + '40.b64.png', { token: cancelled, data: Buffer.from('unused').toString('base64') });
+  tx.abort(key, cancelled);
+  assert.equal(commits, 1);
+  assert.equal(Object.hasOwn(state.files, prefix + '40.b64.png'), false);
+  assert.throws(() => tx.publish(key, { token: cancelled, html, complete: true }), /transaction/);
+});
+
+test('staged publication refuses to overwrite a concurrent chapter or image revision', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-chapter-conflict-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const key = 'Novels/site/1/2/index.html';
+  const image = 'Novels/site/1/2/0.b64.png';
+  let state = { files: { [key]: disk.write(Buffer.from('old')) } };
+  let commits = 0;
+  const tx = createChapterStaging({ diskFiles: disk, getState: () => state,
+    commit: next => { commits++; state = next; } });
+  const token = tx.begin(key);
+  tx.stage(image, { token, data: Buffer.from('staged').toString('base64') });
+  state = { files: { ...state.files, [image]: disk.write(Buffer.from('concurrent')) } };
+  assert.throws(() => tx.publish(key, { token, html: 'new', complete: true }), /slot changed/);
+  assert.equal(commits, 0);
+  assert.equal(disk.read(state.files[image]).toString(), 'concurrent');
+  tx.abort(key, token);
 });
