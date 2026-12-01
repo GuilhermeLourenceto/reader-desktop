@@ -430,7 +430,7 @@ function App() {
   const { loadChapter } = createChapterActions({
     flushProgress, current, chapterLoadId, setReaderError, setChapterLoading,
     restoringScroll, pendingScroll, setHtml, setNovelId, setChapterId, setView,
-    setReaderRevision, changeNovel, setNotice,
+    setReaderRevision, changeNovel, setNotice, downloading,
   });
   const onReaderLayout = useCallback(() => {
     const element = readerRef.current;
