@@ -117,8 +117,8 @@ export function createDownloadActions({
           phase: 'content',
         });
         const endMutation = beginChapterMutation(fileKey(book, chapter));
-        const newImagePaths = [];
-        let htmlWritten = false;
+        const chapterKey = fileKey(book, chapter);
+        let stagingToken;
         try {
           let content = options.freshHtml;
           try {
@@ -245,8 +245,8 @@ export function createDownloadActions({
                     }
                   }
                   if (!sameImage) {
-                    await window.desktop.file('writeBase64', imagePath, base64);
-                    newImagePaths.push(imagePath);
+                    if (!stagingToken) stagingToken = await window.desktop.file('beginChapter', chapterKey);
+                    await window.desktop.file('stageImage', imagePath, { token: stagingToken, data: base64 });
                   }
                   downloadedUrls.set(url, imagePath);
                   image.setAttribute('src', `file:///${imagePath}`);
@@ -268,12 +268,18 @@ export function createDownloadActions({
           // nothing: if one image failed, keep the previous offline revision.
           if (options.requireComplete && imageFailures)
             throw new Error(translateMessage('{v0}: {v1} imagem(ns) não baixada(s)', { v0: chapter.name, v1: imageFailures }));
-          await window.desktop.file(
-            imageFailures === 0 ? 'writeChapter' : 'write',
-            fileKey(book, chapter),
-            doc.body.innerHTML,
-          );
-          htmlWritten = true;
+          if (stagingToken) {
+            await window.desktop.file('publishChapter', chapterKey, {
+              token: stagingToken, html: doc.body.innerHTML, complete: imageFailures === 0,
+            });
+            stagingToken = undefined;
+          } else {
+            await window.desktop.file(
+              imageFailures === 0 ? 'writeChapter' : 'write',
+              chapterKey,
+              doc.body.innerHTML,
+            );
+          }
           changeChapterRows(book.id, [chapter.id], {
             isDownloaded: true,
             desktopAssetsCached: imageFailures === 0,
@@ -286,17 +292,19 @@ export function createDownloadActions({
               }),
             );
         } catch (error) {
-          // If the HTML was not published, discard only the new unreferenced
-          // slots; never remove or overwrite a previous revision's images.
-          if (!htmlWritten) for (const key of newImagePaths) {
-            try { await window.desktop.file('remove', key); } catch { /* Keep orphan on I/O failure. */ }
-          }
+          // Unpublished immutable blobs are not part of the logical library.
           void window.desktop.diagnostics.report({
             level: 'error', code: 'RDR-DOWNLOAD-FAILED', operation: 'reader',
             message: errorText(error),
           }).catch(() => {});
           failures.push(`${chapter.name}: ${translateMessage(userMessageForError(error))}`);
-        } finally { endMutation(); }
+        } finally {
+          if (stagingToken) {
+            try { await window.desktop.file('abortChapter', chapterKey, stagingToken); }
+            catch { /* The next transaction or renderer restart clears staging. */ }
+          }
+          endMutation();
+        }
       }
       if (!preserveCancellation && !options.silent) {
         const interrupted = cancelDownload.current;
