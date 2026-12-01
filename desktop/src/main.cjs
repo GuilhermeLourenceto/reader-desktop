@@ -19,6 +19,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
   DiskFiles,
+  createChapterStaging,
   validateState,
   writeState,
   readState,
@@ -127,7 +128,7 @@ function register(name, handler) {
         'source-login': ['source', 'SRC-LOGIN-FAILED'],
       };
       const selected = operations[name] ||
-        (name === 'file' && ['write', 'writeChapter', 'writeBase64', 'remove', 'removeTree'].includes(args[0])
+        (name === 'file' && ['write', 'writeChapter', 'writeBase64', 'remove', 'removeTree', 'stageImage', 'publishChapter'].includes(args[0])
           ? ['storage', 'STO-FILE-FAILED'] : null);
       if (selected) {
         const code = /CRC/i.test(error?.message || '') &&
@@ -207,6 +208,7 @@ app
       commit({ ...state, settings: { ...state.settings, desktopOnboardingCompleted: true } });
     }
     diskFiles = new DiskFiles(path.join(app.getPath('userData'), 'content'));
+    const chapterStaging = createChapterStaging({ diskFiles, getState: () => state, commit });
     automaticBackup = createAutoBackupManager({
       dataDirectory: app.getPath('userData'),
       getState: () => state,
@@ -390,6 +392,7 @@ app
       }
     });
     mainWindow.webContents.on('render-process-gone', (_event, details) => {
+      chapterStaging.clear();
       if (resetting) return;
       if (details.reason !== 'clean-exit')
         report('error', 'UI-RENDER-GONE', 'interface', 'Processo da interface encerrado: ' + details.reason);
@@ -510,6 +513,10 @@ app
       safePath(name);
       if (!/^(Plugins|Novels|Covers)\/.+/.test(name))
         throw new Error('Pasta inválida');
+      if (action === 'beginChapter') return chapterStaging.begin(name);
+      if (action === 'stageImage') return chapterStaging.stage(name, content);
+      if (action === 'publishChapter') return chapterStaging.publish(name, content);
+      if (action === 'abortChapter') return chapterStaging.abort(name, content);
       if (action === 'exists') return Object.hasOwn(state.files, name);
       // Integrity-only callers do not need the Base64 payload in the renderer.
       if (action === 'verify') {
