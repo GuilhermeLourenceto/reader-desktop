@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## Em desenvolvimento — ainda não publicado
+
+- Restauração offline mais segura: preservação de revisões locais válidas, recuperação de arquivos danificados e remapeamento de IDs e referências.
+- Downloads de imagens com a sessão da fonte, proteção contra concorrência e publicação de referências por capítulo em uma única gravação dos metadados.
+- Menos serializações, verificações e tráfego IPC redundantes; backup automático recria a última cópia quando ausente.
+- Correções de redefinição de dados no Windows, diagnósticos e testes de integração.
+- Preparação da distribuição: compilação sem publicação automática, verificações de compatibilidade e checklist de release.
+
+O número da próxima versão e sua publicação dependem de decisão explícita do mantenedor. Consulte [o checklist de preparação](docs/RELEASE-CHECKLIST.md).
+
 ## 0.4.6 Beta — correções de localização e estabilidade
 
 - Corrigidas 14 chaves de tradução de mensagens nativas e de configurações nos dez idiomas. Identificadores técnicos não passam mais pelo tradutor. Novos testes de regressão.

@@ -85,7 +85,7 @@ terceiros podem conter informações inesperadas.
 
 ## Executar a partir do código
 
-Requer Node.js e npm. O fluxo foi executado localmente com **Node.js 20.19.2** e **npm 9.2.0**; versões futuras precisam de validação própria. Na pasta `desktop`:
+Requer Node.js 24 e npm, conforme a configuração atual do CI. O teste histórico local com Node.js 20.19.2 não substitui a validação da versão atual. Na pasta `desktop`:
 
 ```sh
 npm ci

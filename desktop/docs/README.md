@@ -20,6 +20,7 @@ Este índice reúne os guias de uso, desenvolvimento e validação do Reader Des
 ## Versões
 
 - [Histórico de versões](../CHANGELOG.md).
+- [Checklist de preparação de release](RELEASE-CHECKLIST.md).
 
 ## Como interpretar o estado dos testes
 

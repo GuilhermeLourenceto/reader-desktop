@@ -91,7 +91,7 @@ app.on('browser-window-created', (_event, win) => {
       if (process.argv.includes('--browse')) {
         fs.mkdirSync(path.join(__dirname, '../.tmp/qa'), { recursive: true });
         fs.writeFileSync(
-          path.join(__dirname, '../.tmp/qa/source-diagnostic.js'),
+          path.join(__dirname, '../.tmp/qa/source-' + selected.id.replace(/[^a-zA-Z0-9_.-]/g, '_') + '-' + process.pid + '.js'),
           code,
         );
         await execute(
@@ -99,12 +99,12 @@ app.on('browser-window-created', (_event, win) => {
             selected.name,
           )} && Array.from(row.querySelectorAll('button')).some(button => button.textContent === 'Abrir')).querySelector('button').click()`,
         );
-        await wait("!document.body.innerText.includes('Processando…')");
+        await wait("!document.querySelector('.busy') && (document.querySelector('.book') || document.querySelector('.pagination-error') || document.querySelector('.pagination-status')?.innerText.includes('Nenhuma novel encontrada'))");
         const count = await execute(
           "document.querySelectorAll('.book').length",
         );
         const message = await execute(
-          "document.querySelector('.notice')?.innerText || document.body.innerText.slice(-1000)",
+          "document.querySelector('.pagination-error p')?.innerText || document.querySelector('.pagination-status')?.innerText || document.querySelector('.notice')?.innerText || 'Listagem sem resultado confirmado'",
         );
         assert.ok(count > 0, `${selected.name}: ${message}`);
         console.log(
@@ -127,7 +127,7 @@ app.on('browser-window-created', (_event, win) => {
           );
           await wait("!document.body.innerText.includes('Processando…')");
           const length = await execute(
-            "document.querySelector('article')?.innerText.length || 0",
+            "document.querySelector('article')?.innerText.length || document.querySelector('article img[src]')?.src.length || 0",
           );
           assert.ok(
             length > 0,
@@ -136,7 +136,7 @@ app.on('browser-window-created', (_event, win) => {
             ),
           );
           console.log(
-            `READ PASS: ${chapters} capítulos na obra; ${length} caracteres no capítulo aberto.`,
+            `READ PASS: ${chapters} capítulos na obra; ${length} unidades de conteúdo (texto ou imagem) no capítulo aberto.`,
           );
         }
       }
