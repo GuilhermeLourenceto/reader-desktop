@@ -663,3 +663,35 @@ test('deletion reserves all selected chapters and excludes a competing download 
   assert.equal(downloading.current, false);
   assert.equal(activity.current.active.size, 0);
 });
+
+test('repeated image URLs in a chapter reuse one network response and one logical image slot', async () => {
+  const attrs = Array.from({ length: 3 }, () => ({ src: 'https://example.org/repeated.png' }));
+  const images = attrs.map(a => ({ getAttribute: key => a[key] || null,
+    setAttribute: (key, value) => { a[key] = value; } }));
+  class Parser {
+    parseFromString() {
+      return { body: { textContent: 'Text', get innerHTML() { return attrs.map(a => '<img src="' + a.src + '">').join(''); } },
+        querySelectorAll: selector => selector === 'img[src]' ? images : [],
+        querySelector: () => images[0] };
+    }
+  }
+  let requests = 0, writes = 0;
+  const { startDownloads } = loadFeature('downloads/downloadActions.js', {}, {
+    DOMParser: Parser, fetch: async () => {
+      requests++;
+      return { ok: true, arrayBuffer: async () => new Uint8Array([1]).buffer };
+    },
+    window: { desktop: { file: async action => {
+      if (action === 'tryRead') return '<p>Text</p>';
+      if (action === 'writeBase64') writes++;
+    }, diagnostics: diag() } },
+  }).createDownloadActions({
+    downloading: ref(false), cancelDownload: ref(false), setNotice: () => {},
+    setDownloadProgress: () => {}, changeChapterRows: () => {},
+  });
+  await startDownloads({ id: 1, pluginId: 'fixture', chapters: [{ id: 2, path: '/chapter' }] }, [2]);
+  assert.equal(requests, 1);
+  assert.equal(writes, 1);
+  assert.equal(new Set(attrs.map(a => a.src)).size, 1);
+  assert.match(attrs[0].src, /^file:/);
+});
