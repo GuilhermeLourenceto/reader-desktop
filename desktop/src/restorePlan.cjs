@@ -179,15 +179,8 @@ function planRestore(current, restored, importFiles = files => files,
   // Select the HTML revision before its images, regardless of ZIP entry order.
   for (const { name, value, target, mapping, pluginId } of candidates) {
     if (!name.endsWith('/index.html')) continue;
-    if (Object.hasOwn(next.files, target)) {
-      if (next.files[target] === value) continue;
-      if (canKeepLocal(target, next.files[target])) {
-        differentLocalHtml.add(target);
-        continue;
-      }
-    }
     let content = value;
-    if (name.endsWith('/index.html')) {
+    {
       // Build a novel's mapping once, not once per downloaded chapter.
       // The same mapping is passed to every HTML belonging to that novel.
       if (!mapping.replacements) {
@@ -200,6 +193,15 @@ function planRestore(current, restored, importFiles = files => files,
             );
       }
       if (mapping.replacements.size) content = rewriteHtml(name, value, mapping.replacements);
+    }
+    // Compare after rewriting paths: equivalent Android and Desktop HTML
+    // may use different numeric IDs. Do not mistake that for a new revision.
+    if (Object.hasOwn(next.files, target)) {
+      if (next.files[target] === content) continue;
+      if (canKeepLocal(target, next.files[target])) {
+        differentLocalHtml.add(target);
+        continue;
+      }
     }
     next.files[target] = content;
     replacedHtml.add(target);
