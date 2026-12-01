@@ -8,7 +8,7 @@ import { loadPlugin, fetchChapter } from '../../sourceClient';
 import { withSourceDeadline } from '../../sourceGuards.cjs';
 
 export function createDownloadActions({
-  downloading, cancelDownload, setNotice, setDownloadProgress, changeChapterRows,
+  downloading, cancelDownload, setNotice, setDownloadProgress, changeChapterRows, downloadRevision,
 }) {
   const deleteDownloads = async (book, ids) => {
     if (downloading.current) {
@@ -92,6 +92,8 @@ export function createDownloadActions({
           name: chapter.name,
           phase: 'content',
         });
+        const newImagePaths = [];
+        let htmlWritten = false;
         try {
           let content;
           try {
@@ -144,6 +146,7 @@ export function createDownloadActions({
           }
           let imageFailures = 0;
           const images = [...doc.querySelectorAll('img[src]')];
+          let nextImageIndex = images.length;
           setDownloadProgress((progress) =>
             progress?.novelId === book.id && progress.chapterId === chapter.id
               ? {
@@ -179,17 +182,31 @@ export function createDownloadActions({
                     sourceId: book.pluginId,
                   });
                   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                  const imagePath = fileKey(book, chapter).replace(
-                    /index\.html$/,
-                    `${imageIndex}.b64.png`,
-                  );
-                  await window.desktop.file(
-                    'writeBase64',
-                    imagePath,
-                    Buffer.from(await response.arrayBuffer()).toString(
-                      'base64',
-                    ),
-                  );
+                  const type = response.headers?.get('content-type') || '';
+                  const bytes = await response.arrayBuffer();
+                  // A login/challenge HTML page (or empty body) is not an
+                  // image, even when the server returns HTTP 200.
+                  if (!bytes.byteLength || /^(?:text\/html|application\/(?:json|problem\+json))(?:\s*;|$)/i.test(type))
+                    throw new Error('Invalid image response');
+                  const base64 = Buffer.from(bytes).toString('base64');
+                  let imagePath = prefix + `${imageIndex}.b64.png`;
+                  let sameImage = false;
+                  if (await window.desktop.file('exists', imagePath)) {
+                    try {
+                      sameImage = await window.desktop.file('readBase64', imagePath) === base64;
+                    } catch { /* A damaged blob is not reusable. */ }
+                    if (!sameImage) {
+                      // The previous HTML may still reference that numbered
+                      // image. Allocate another compatible numeric filename.
+                      do {
+                        imagePath = prefix + `${nextImageIndex++}.b64.png`;
+                      } while (await window.desktop.file('exists', imagePath));
+                    }
+                  }
+                  if (!sameImage) {
+                    await window.desktop.file('writeBase64', imagePath, base64);
+                    newImagePaths.push(imagePath);
+                  }
                   image.setAttribute('src', `file:///${imagePath}`);
                   image.setAttribute('data-original-src', url);
                 } catch {
@@ -210,6 +227,7 @@ export function createDownloadActions({
             fileKey(book, chapter),
             doc.body.innerHTML,
           );
+          htmlWritten = true;
           changeChapterRows(book.id, [chapter.id], {
             isDownloaded: true,
             desktopAssetsCached: imageFailures === 0,
@@ -222,6 +240,11 @@ export function createDownloadActions({
               }),
             );
         } catch (error) {
+          // If the HTML was not published, discard only the new unreferenced
+          // slots; never remove or overwrite a previous revision's images.
+          if (!htmlWritten) for (const key of newImagePaths) {
+            try { await window.desktop.file('remove', key); } catch { /* Keep orphan on I/O failure. */ }
+          }
           void window.desktop.diagnostics.report({
             level: 'error', code: 'RDR-DOWNLOAD-FAILED', operation: 'reader',
             message: errorText(error),
@@ -253,6 +276,7 @@ export function createDownloadActions({
       return;
     }
     downloading.current = true;
+    if (downloadRevision) downloadRevision.current++;
     try {
       await downloadChapters(book, ids);
     } catch (error) {
