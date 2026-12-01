@@ -5,6 +5,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const electron = require('electron');
+const { classifySourceResult } = require('./source-matrix-result.cjs');
 
 const cases = [
   { id: 'centralnovel', lang: 'pt', read: true },
@@ -28,22 +29,6 @@ const cases = [
 const dir = path.join(__dirname, '../.tmp/source-matrix');
 fs.mkdirSync(dir, { recursive: true });
 const sourceTest = path.join(__dirname, 'repository-smoke.cjs');
-function classification(log, ok) {
-  if (ok) return 'PASS';
-  if (/cloudflare|captcha|challenge|turnstile|cf-chl|just a moment|403 forbidden|\b403\b|try to open in webview|"challenge":true/i.test(log))
-    return 'AUTH_OR_CHALLENGE';
-  if (/Nenhuma novel encontrada|Nenhum resultado encontrado/i.test(log))
-    return 'EMPTY_LIST_INCONCLUSIVE';
-  if (/ERR_NAME_NOT_RESOLVED|ENOTFOUND|ERR_CONNECTION|ERR_SSL|ECONNREFUSED|TLS|certificat|network.*fail|HTTP 5\d\d/i.test(log))
-    return 'SITE_OR_NETWORK_UNAVAILABLE';
-  if (/BROWSE PASS:/i.test(log))
-    return 'PARTIAL_READ_FAILED';
-  if (/timed out|timeout|demorou|ERR_TIMED_OUT/i.test(log))
-    return 'TIMEOUT_INCONCLUSIVE';
-  if (/HTTP 40[145]|not found|404/i.test(log))
-    return 'SITE_OR_EXTENSION_UNAVAILABLE';
-  return 'REPRODUCIBLE_FAILURE_CANDIDATE';
-}
 function runOne(item) {
   return new Promise(resolve => {
     const args = [sourceTest, '--source=' + item.id, '--browse'];
@@ -70,7 +55,7 @@ function runOne(item) {
         source: item.id,
         language: item.lang,
         tested: item.read ? 'install, list, details, read' : 'install, list',
-        status: timedOut ? 'TIMEOUT_INCONCLUSIVE' : classification(output, ok),
+        status: timedOut ? 'TIMEOUT_INCONCLUSIVE' : classifySourceResult(output, ok, item.id),
         passed: ok,
         exitCode: code,
         seconds: +((Date.now() - start) / 1000).toFixed(1),
@@ -99,6 +84,10 @@ function runOne(item) {
     branch: process.env.GITHUB_REF_NAME || 'local',
     note: 'Source-site availability changes over time; challenge and network failures are not automatically app bugs. Interactive Cloudflare authentication is not tested.',
     results,
+    counts: results.reduce((counts, result) => {
+      counts[result.status] = (counts[result.status] || 0) + 1;
+      return counts;
+    }, {}),
   };
   fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(report, null, 2));
   const md = [
@@ -108,7 +97,9 @@ function runOne(item) {
     '|---|---|---|---:|',
     ...results.map(r => '| ' + r.source + ' | ' + r.tested + ' | ' + r.status + ' | ' + r.seconds + 's |'),
     '',
-    'A failing source is not necessarily an application failure: inspect logs, site availability, Cloudflare and regional restrictions.',
+    'Passed: ' + results.filter(result => result.passed).length + '/' + results.length + '. Unresolved: ' + results.filter(result => !result.passed).length + '.',
+    '',
+    'A failing source is not necessarily an application failure: inspect logs, site availability, Cloudflare and regional restrictions. An inconclusive result is not a pass.',
   ].join('\n') + '\n';
   fs.writeFileSync(path.join(dir, 'summary.md'), md);
   if (process.env.GITHUB_STEP_SUMMARY)
