@@ -40,7 +40,18 @@ function fixture(frequency='launch'){
  const dir=fs.mkdtempSync(path.join(root,'case-')),folder=path.join(dir,'archives');fs.mkdirSync(folder);
  let time=Date.parse('2026-10-01T00:00:00Z'),count=0,failing=false,pending;
  const state={...emptyState(),settings:{desktopOnboardingCompleted:true,desktopBackupFrequency:frequency,desktopBackupDirectory:folder,desktopBackupIncludeDownloads:true}};
- const exportBackup=async({filename})=>{count++;if(pending)await pending;if(failing){fs.writeFileSync(filename+'.tmp','partial');throw Error('disk full')}fs.writeFileSync(filename,'valid-'+count)};
+ const exportBackup=async({filename})=>{
+   count++;if(pending)await pending;
+   // Match the actual ZIP worker: it owns an isolated staging directory,
+   // which it removes on failure, and never owns filename+'.tmp'.
+   const staging=fs.mkdtempSync(path.join(path.dirname(filename),'.reader-backup-'));
+   try {
+    const temp=path.join(staging,'export.zip.tmp');
+    fs.writeFileSync(temp,failing?'partial':'valid-'+count);
+    if(failing)throw Error('disk full');
+    fs.renameSync(temp,filename);
+   } finally {fs.rmSync(staging,{recursive:true,force:true})}
+  };
  return{dir,folder,state,get count(){return count},change(n){state.settings.marker=n},move(h){time+=h*3600000},fail(v){failing=v},hold(v){pending=v},make(){return createAutoBackupManager({dataDirectory:dir,getState:()=>state,contentDirectory:dir,exportBackup,now:()=>time})},autos(){return fs.readdirSync(folder).filter(x=>/^ReaderDesktop-auto-.*\.zip$/.test(x)).sort()}};
 }
 function workerJob(data){return new Promise((resolve,reject)=>{
@@ -180,7 +191,7 @@ app.on('browser-window-created',(_event,window)=>{
    await journey('29. Falha no sexto backup preserva cinco e permite tentar de novo',async()=>{
     const f=fixture();for(let i=0;i<5;i++){f.change(i);assert.equal(await f.make().check({launch:true}),true);f.move(1)}
     const old=f.autos();f.change(6);f.fail(true);assert.equal(await f.make().check({launch:true}),false);
-    assert.deepEqual(f.autos(),old);assert.equal(fs.readdirSync(f.folder).some(x=>x.endsWith('.tmp')),false);
+    assert.deepEqual(f.autos(),old);assert.equal(fs.readdirSync(f.folder).some(x=>x.startsWith('.reader-backup-')||x.endsWith('.tmp')),false);
     f.fail(false);assert.equal(await f.make().check({launch:true}),true);
     assert.equal(f.autos().length,5);assert.equal(fs.existsSync(path.join(f.folder,old[0])),false);
    });
