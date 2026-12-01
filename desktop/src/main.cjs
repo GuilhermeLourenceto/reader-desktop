@@ -511,6 +511,15 @@ app
       if (!/^(Plugins|Novels|Covers)\/.+/.test(name))
         throw new Error('Pasta inválida');
       if (action === 'exists') return Object.hasOwn(state.files, name);
+      // Integrity-only callers do not need the Base64 payload in the renderer.
+      if (action === 'verify') {
+        if (!Object.hasOwn(state.files, name)) return false;
+        try { return diskFiles.read(state.files[name]).length > 0; }
+        catch (error) {
+          if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') return false;
+          throw error;
+        }
+      }
       if (action === 'readBase64')
         return Object.hasOwn(state.files, name)
           ? diskFiles.read(state.files[name]).toString('base64')
