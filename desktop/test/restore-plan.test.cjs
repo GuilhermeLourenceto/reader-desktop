@@ -505,3 +505,24 @@ test('equivalent HTML with remapped Android IDs can recover a missing local imag
   assert.equal(next.files[key], current.files[key]);
   assert.equal(next.files[image], 'image bytes');
 });
+
+test('restore recalculates asset completeness only for chapters whose files changed', () => {
+  const current = oldState();
+  const key = 'Novels/site/4/10/index.html';
+  const image = 'Novels/site/4/10/0.b64.png';
+  current.novels[0].chapters[0].desktopAssetsCached = false;
+  const incoming = structuredClone(current);
+  incoming.files[image] = 'recovered image';
+  const inspected = [];
+  const inspect = (name, files) => {
+    inspected.push(name);
+    return Object.hasOwn(files, image);
+  };
+  const { next } = planRestore(current, restore(incoming), x => x,
+    (_name, value) => value, () => true, inspect);
+  assert.equal(next.novels[0].chapters[0].desktopAssetsCached, true);
+  assert.deepEqual(inspected, [key]);
+  inspected.length = 0;
+  planRestore(next, restore(next), x => x, (_name, value) => value, () => true, inspect);
+  assert.deepEqual(inspected, []);
+});
