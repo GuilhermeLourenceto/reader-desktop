@@ -188,7 +188,7 @@ server.listen(0, '127.0.0.1', () => {
           "Array.from(document.querySelectorAll('.source')).find(row=>row.querySelector('strong').textContent==='A').querySelector('button').click()",
         );
         await wait(
-          "document.querySelector('.pagination-status')?.textContent.includes('inválida') || document.body.innerText.includes('lista inválida')",
+          "document.querySelector('.pagination-status')?.textContent.includes('Não foi possível concluir esta ação') || document.body.innerText.includes('Não foi possível concluir esta ação')",
         );
         assert.equal(
           await execute("document.querySelectorAll('.book').length"),
