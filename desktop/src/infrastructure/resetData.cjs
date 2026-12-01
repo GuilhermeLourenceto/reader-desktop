@@ -35,6 +35,30 @@ function sourcePartitionName(id) {
   return 'persist:lnreader-source-' + id.toLowerCase();
 }
 
+// Windows can expand 8.3 aliases when resolving an otherwise ordinary
+// directory. Accept that spelling difference only after checking every
+// ancestor of both paths with lstat, never following a junction or symlink.
+function sameStoragePath(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  if (path.relative(left, right) === '') return true;
+  if (process.platform !== 'win32') return false;
+  try {
+    const canonical = value => {
+      let current = path.resolve(value);
+      for (;;) {
+        const info = fs.lstatSync(current);
+        if (!info.isDirectory() || info.isSymbolicLink()) return null;
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+      return fs.realpathSync(value);
+    };
+    const a = canonical(left), b = canonical(right);
+    return !!a && !!b && path.relative(a, b) === '';
+  } catch { return false; }
+}
+
 function resetSessionForPath(session, browserRoot, directory) {
   const parts = path.relative(browserRoot, directory).split(path.sep);
   // The live browser root uses named contexts. Only legacy storage outside
@@ -42,7 +66,7 @@ function resetSessionForPath(session, browserRoot, directory) {
   const current = parts.length === 2 && parts[0] === 'Partitions' && PARTITION.test(parts[1])
     ? session.fromPartition('persist:' + parts[1].toLowerCase())
     : session.fromPath(directory);
-  if (path.relative(directory, current.getStoragePath()) !== '') unsafe(directory);
+  if (!sameStoragePath(directory, current.getStoragePath())) unsafe(directory);
   return current;
 }
 
@@ -156,7 +180,7 @@ async function inspectReset(profile, browserRoot, { browserHeaders = true } = {}
       if (root === profileRoot) unsafe(root);
       continue;
     }
-    if (path.relative(root, await fsp.realpath(root)) !== '') unsafe(root);
+    if (!sameStoragePath(root, await fsp.realpath(root))) unsafe(root);
     const isProfile = root === profileRoot;
     const device = rootInfo.dev;
     // The browser's data removal API may remove whole internal subdirectories.
@@ -242,7 +266,7 @@ async function completeReset({ profile, browserRoot, clearSessions, writeInitial
   for (const filename of plan.files) {
     const directory = path.dirname(filename);
     const dirInfo = await safeDirectory(directory);
-    if (!dirInfo || path.relative(directory, await fsp.realpath(directory)) !== '') unsafe(directory);
+    if (!dirInfo || !sameStoragePath(directory, await fsp.realpath(directory))) unsafe(directory);
     const info = await getInfo(filename);
     if (!info) continue;
     await assertFile(filename, info, dirInfo.dev);
@@ -257,4 +281,4 @@ async function completeReset({ profile, browserRoot, clearSessions, writeInitial
   syncDirectory(profile);
 }
 
-module.exports = { sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset };
+module.exports = { sameStoragePath, sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset };
