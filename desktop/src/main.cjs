@@ -25,7 +25,7 @@ const {
 } = require('./storage.cjs');
 const { emptyState, safePath } = require('./backup.cjs');
 const { backupJob, isBackupJobActive } = require('./backupJobs.cjs');
-const { sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset } = require('./infrastructure/resetData.cjs');
+const { sameStoragePath, sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset } = require('./infrastructure/resetData.cjs');
 const { planRestore, rewriteOfflineReferences } = require('./restorePlan.cjs');
 const { createAutoBackupManager } = require('./autoBackup.cjs');
 const { createDiagnostics } = require('./infrastructure/diagnostics.cjs');
@@ -153,7 +153,7 @@ app
           profile, browserRoot,
           clearSessions: async (paths) => {
             const defaultSession = session.defaultSession;
-            if (path.relative(browserRoot, defaultSession.getStoragePath()) !== '')
+            if (!sameStoragePath(browserRoot, defaultSession.getStoragePath()))
               throw new Error('Unexpected browser storage path');
             const sessions = [defaultSession, ...paths.map(directory =>
               resetSessionForPath(session, browserRoot, directory),
