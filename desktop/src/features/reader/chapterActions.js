@@ -68,15 +68,22 @@ export function createChapterActions({
         try {
           const old = parseContent(await window.desktop.file('tryRead', fileKey(book, item)));
           preserveCache = true;
+          const verified = new Set();
           for (const image of old.querySelectorAll('img[src]')) {
             const src = image.getAttribute('src') || '';
             if (/^data:/i.test(src)) continue;
             const marker = src.indexOf('/Novels/');
-            if (!/^file:/i.test(src) || marker < 0 ||
-                !(await window.desktop.file('readBase64', src.slice(marker + 1)))) {
+            if (!/^file:/i.test(src) || marker < 0) {
               preserveCache = false;
               break;
             }
+            const imageKey = src.slice(marker + 1);
+            if (verified.has(imageKey)) continue;
+            if (!(await window.desktop.file('verify', imageKey))) {
+              preserveCache = false;
+              break;
+            }
+            verified.add(imageKey);
           }
         } catch { preserveCache = false; }
       }
