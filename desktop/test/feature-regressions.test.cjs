@@ -362,7 +362,7 @@ test('download fetches fresh source HTML once when an old local image has no ori
     file: async (action, _key, value) => {
       actions.push(action);
       if (action === 'tryRead') return oldHtml;
-      if (action === 'readBase64') return null;
+      if (action === 'verify') return false;
       if (action === 'write') assert.equal(value, freshHtml);
     }, diagnostics: diag(),
   } } }).createDownloadActions({
@@ -371,12 +371,13 @@ test('download fetches fresh source HTML once when an old local image has no ori
   });
   await startDownloads({ id: 1, pluginId: 'fixture',
     chapters: [{ id: 2, path: '/chapter', isDownloaded: true, desktopAssetsCached: false }] }, [2]);
-  assert.deepEqual(actions, ['tryRead', 'readBase64', 'fetch', 'write']);
+  assert.deepEqual(actions, ['tryRead', 'verify', 'fetch', 'write']);
   assert.deepEqual(patches, [[1, [2], { isDownloaded: true, desktopAssetsCached: true }]]);
 });
 
-test('a failing extension does not prevent downloading already cached text', async () => {
+test('already cached text never initializes a failing extension', async () => {
   const html = '<p>Local chapter</p>', actions = [], patches = [];
+  let sourceLoads = 0;
   class Parser {
     parseFromString() {
       return { body: { textContent: 'Local chapter', innerHTML: html },
@@ -384,7 +385,7 @@ test('a failing extension does not prevent downloading already cached text', asy
     }
   }
   const { startDownloads } = loadFeature('downloads/downloadActions.js', {
-    '../../sourceClient': { loadPlugin: async () => { throw Error('Broken source'); } },
+    '../../sourceClient': { loadPlugin: async () => { sourceLoads++; throw Error('Broken source'); } },
   }, { DOMParser: Parser, window: { desktop: {
     file: async action => { actions.push(action); if (action === 'tryRead') return html; },
     diagnostics: diag(),
@@ -395,6 +396,7 @@ test('a failing extension does not prevent downloading already cached text', asy
   await startDownloads({ id: 1, pluginId: 'fixture',
     chapters: [{ id: 2, path: '/chapter', desktopAssetsCached: false }] }, [2]);
   assert.deepEqual(actions, ['tryRead', 'write']);
+  assert.equal(sourceLoads, 0);
   assert.deepEqual(patches, [[1, [2], { isDownloaded: true, desktopAssetsCached: true }]]);
 });
 
@@ -423,7 +425,7 @@ test('force refresh preserves the previous offline revision when new images are 
     '../../../vendor/lnreader/src/plugins/constants': { INSTALLED_PLUGINS_KEY: 'test' },
     '../../sourceClient': { loadPlugin: async () => ({}), fetchChapter: async () => freshHtml },
   }, { DOMParser: Parser, window: { desktop: {
-    file: async action => { actions.push(action); return action === 'tryRead' ? oldHtml : 'valid-image'; },
+    file: async action => { actions.push(action); return action === 'tryRead' ? oldHtml : true; },
     diagnostics: diag(),
   } } }).createChapterActions({
     flushProgress: () => {}, current: ref({ novels: [book], settings: {}, files: {} }),
@@ -433,7 +435,7 @@ test('force refresh preserves the previous offline revision when new images are 
     setNotice: message => notices.push(message), changeNovel: novel => changes.push(novel),
   });
   await loadChapter(book, book.chapters[0], true);
-  assert.deepEqual(actions, ['tryRead', 'readBase64']);
+  assert.deepEqual(actions, ['tryRead', 'verify']);
   assert.equal(changes[0].chapters[0].isDownloaded, true);
   assert.equal(changes[0].chapters[0].desktopAssetsCached, true);
   assert.equal(notices[0], t('Capítulo atualizado na tela; a cópia offline anterior foi mantida.'));
@@ -694,4 +696,38 @@ test('repeated image URLs in a chapter reuse one network response and one logica
   assert.equal(writes, 1);
   assert.equal(new Set(attrs.map(a => a.src)).size, 1);
   assert.match(attrs[0].src, /^file:/);
+});
+
+test('repeated valid cached images are verified once without initializing the source or transferring Base64', async () => {
+  const src = 'file:///Novels/fixture/1/2/0.b64.png';
+  const html = '<img src="' + src + '"><img src="' + src + '">';
+  const images = Array.from({ length: 2 }, () => ({
+    getAttribute: key => key === 'src' ? src : null,
+  }));
+  class Parser {
+    parseFromString() {
+      return { body: { textContent: '', innerHTML: html },
+        querySelectorAll: selector => selector === 'img[src]' ? images : [],
+        querySelector: () => images[0] };
+    }
+  }
+  const calls = [], patches = [];
+  let sourceLoads = 0;
+  const { startDownloads } = loadFeature('downloads/downloadActions.js', {
+    '../../sourceClient': { loadPlugin: async () => { sourceLoads++; throw Error('offline'); } },
+  }, { DOMParser: Parser, window: { desktop: { file: async (action, name) => {
+    calls.push([action, name]);
+    if (action === 'tryRead') return html;
+    if (action === 'verify') return true;
+    if (action === 'write') return;
+    throw Error('Unexpected action: ' + action);
+  }, diagnostics: diag() } } }).createDownloadActions({
+    downloading: ref(false), cancelDownload: ref(false), setNotice: () => {},
+    setDownloadProgress: () => {}, changeChapterRows: (...args) => patches.push(args),
+  });
+  await startDownloads({ id: 1, pluginId: 'fixture',
+    chapters: [{ id: 2, path: '/chapter', isDownloaded: true, desktopAssetsCached: false }] }, [2]);
+  assert.equal(sourceLoads, 0);
+  assert.deepEqual(calls.map(call => call[0]), ['tryRead', 'verify', 'write']);
+  assert.deepEqual(patches, [[1, [2], { isDownloaded: true, desktopAssetsCached: true }]]);
 });
