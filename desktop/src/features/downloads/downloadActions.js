@@ -32,10 +32,15 @@ export function createDownloadActions({
       )
     )
       return;
-    // Keep flags consistent even if a later chapter fails to remove.
-    for (const id of new Set(ids)) {
-      const endMutation = beginChapterMutation(fileKey(book, { id }));
-      try {
+    // Reserve the queue and every selected chapter before the first await.
+    // Otherwise a batch download, restore or reader could start between
+    // consecutive deletions and publish a new revision into a deleted slot.
+    downloading.current = true;
+    if (downloadRevision) downloadRevision.current++;
+    const selected = [...new Set(ids)];
+    const releases = selected.map(id => beginChapterMutation(fileKey(book, { id })));
+    try {
+      for (const id of selected) {
         await window.desktop.file(
           'removeTree',
           `Novels/${book.pluginId}/${book.id}/${id}`,
@@ -44,7 +49,10 @@ export function createDownloadActions({
           isDownloaded: false,
           desktopAssetsCached: false,
         });
-      } finally { endMutation(); }
+      }
+    } finally {
+      for (const release of releases) release();
+      downloading.current = false;
     }
   };
   const downloadChapters = async (book, ids, preserveCancellation = false, options = {}) => {
