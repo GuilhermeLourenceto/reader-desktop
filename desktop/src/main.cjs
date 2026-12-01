@@ -239,7 +239,7 @@ app
         if (fs.existsSync(filename))
           recoveryFiles.push(validateState(JSON.parse(fs.readFileSync(filename, 'utf8'))).files);
       }
-      if (recoveryFiles.length) diskFiles.prune(state.files, ...recoveryFiles);
+      diskFiles.prune(state.files, ...recoveryFiles);
     } catch {
       /* Keep unused blobs when the recovery index cannot be checked. */
     }
@@ -777,10 +777,12 @@ app
       if (result.canceled) return null;
       const restored = await backupJob({
         action: 'import',
+        // Shared blobs may be used by concurrent operations or recovery
+        // snapshots. Only prune at the next exclusive startup.
+        deferCleanup: true,
         contentDirectory: diskFiles.directory,
         filename: result.filePaths[0],
       });
-      try {
       const missingSectionNames = {
         categories: ui('categorias'),
         settings: ui('configurações'),
@@ -834,18 +836,7 @@ app
       );
       commit(next);
       return publicState(true);
-      } finally {
-        // A large Android ZIP may contain gigabytes of offline chapters.
-        // If the user cancels, or restoration fails, remove only blobs
-        // introduced by this import and not referenced by the current library.
-        try {
-          await diskFiles.cleanupImported(restored.newBlobHashes, state.files);
-        } catch (error) {
-          // Cleanup failure must not hide a committed restore from the UI,
-          // which could otherwise continue saving its pre-restore snapshot.
-          report('warning', 'BKP-IMPORT-FAILED', 'restore', error?.message || 'Import cleanup failed');
-        }
-      }
+      // Unused imported hashes are pruned on the next exclusive startup.
     });
     const backupTimer = setInterval(() => void automaticBackup.check(), 5 * 60 * 1000);
     mainWindow.on('closed', () => clearInterval(backupTimer));
