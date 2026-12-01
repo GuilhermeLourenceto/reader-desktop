@@ -173,11 +173,11 @@ function planRestore(current, restored, importFiles = files => files,
       translated = newId + '/' + chapterFile[2];
     }
     const target = 'Novels/' + pluginId + '/' + mapping.novelId + '/' + translated;
-    candidates.push({ name, value, target, mapping, chapterFile });
+    candidates.push({ name, value, target, mapping, chapterFile, pluginId });
   }
 
   // Select the HTML revision before its images, regardless of ZIP entry order.
-  for (const { name, value, target, mapping } of candidates) {
+  for (const { name, value, target, mapping, pluginId } of candidates) {
     if (!name.endsWith('/index.html')) continue;
     if (Object.hasOwn(next.files, target)) {
       if (next.files[target] === value) continue;
