@@ -309,3 +309,20 @@ test('retire only obsolete chapter image references, preserving cross-chapter li
   disk.prune(files, recovery);
   assert.equal(disk.read(orphan).toString(), 'old image');
 });
+
+test('image retirement keeps a damaged slot still referenced by another chapter', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-shared-damaged-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const disk = new DiskFiles(root);
+  const key = 'Novels/site/1/2/index.html';
+  const image = 'Novels/site/1/2/0.b64.png';
+  const missing = '@file:' + 'a'.repeat(64);
+  const html = '<p>New revision</p>';
+  const files = {
+    [key]: disk.write(Buffer.from(html)),
+    [image]: missing,
+    'Novels/site/1/3/index.html': disk.write(Buffer.from('<img src="file:///' + image + '">')),
+  };
+  disk.retireChapterImages(files, key, html);
+  assert.equal(files[image], missing);
+});
