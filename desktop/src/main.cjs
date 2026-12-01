@@ -126,7 +126,7 @@ function register(name, handler) {
         'source-login': ['source', 'SRC-LOGIN-FAILED'],
       };
       const selected = operations[name] ||
-        (name === 'file' && ['write', 'writeBase64', 'remove', 'removeTree'].includes(args[0])
+        (name === 'file' && ['write', 'writeChapter', 'writeBase64', 'remove', 'removeTree'].includes(args[0])
           ? ['storage', 'STO-FILE-FAILED'] : null);
       if (selected) {
         const code = /CRC/i.test(error?.message || '') &&
@@ -239,7 +239,7 @@ app
         if (fs.existsSync(filename))
           recoveryFiles.push(validateState(JSON.parse(fs.readFileSync(filename, 'utf8'))).files);
       }
-      diskFiles.prune(state.files, ...recoveryFiles);
+      if (recoveryFiles.length) diskFiles.prune(state.files, ...recoveryFiles);
     } catch {
       /* Keep unused blobs when the recovery index cannot be checked. */
     }
@@ -532,11 +532,14 @@ app
       }
       const files = { ...state.files };
       if (
-        action === 'write' &&
+        (action === 'write' ||
+          (action === 'writeChapter' && /^Novels\/[^/]+\/\d+\/\d+\/index\.html$/.test(name))) &&
         typeof content === 'string' &&
         content.length < 20 * 1024 * 1024
-      )
+      ) {
         files[name] = diskFiles.write(Buffer.from(content));
+        if (action === 'writeChapter') diskFiles.retireChapterImages(files, name, content);
+      }
       else if (
         action === 'writeBase64' &&
         typeof content === 'string' &&
@@ -807,6 +810,7 @@ app
         ) + missingInfo,
       });
       if (confirmation.response !== 1) return null;
+      const checkedReferences = new Map();
       const { next, changed } = planRestore(
         state,
         restored,
@@ -816,13 +820,18 @@ app
           return diskFiles.write(Buffer.from(rewriteOfflineReferences(html, replacements), 'utf8'));
         },
         (_name, reference) => {
+          if (checkedReferences.has(reference)) return checkedReferences.get(reference);
           try {
             diskFiles.read(reference);
+            checkedReferences.set(reference, true);
             return true;
           } catch (error) {
             // Only a missing/corrupt blob is safe to replace. Permission or
             // other I/O errors must abort rather than discard local data.
-            if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') return false;
+            if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') {
+              checkedReferences.set(reference, false);
+              return false;
+            }
             throw error;
           }
         },
@@ -835,8 +844,8 @@ app
         state,
       );
       commit(next);
-      return publicState(true);
       // Unused imported hashes are pruned on the next exclusive startup.
+      return publicState(true);
     });
     const backupTimer = setInterval(() => void automaticBackup.check(), 5 * 60 * 1000);
     mainWindow.on('closed', () => clearInterval(backupTimer));
