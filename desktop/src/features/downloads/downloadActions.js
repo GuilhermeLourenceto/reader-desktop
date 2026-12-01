@@ -180,7 +180,8 @@ export function createDownloadActions({
           );
           for (const [imageIndex, image] of images.entries()) {
             try {
-              let src = image.getAttribute('src');
+              let src = (image.getAttribute('src') || '').trim();
+              if (!src) { imageFailures++; continue; }
               if (/^file:/i.test(src)) {
                 if (await validLocalImage(src)) continue;
                 const original = image.getAttribute('data-original-src');
@@ -189,6 +190,10 @@ export function createDownloadActions({
                   continue;
                 }
                 src = original;
+              }
+              if (/^data:/i.test(src) && !/^data:image\//i.test(src)) {
+                imageFailures++;
+                continue;
               }
               if (!/^data:/i.test(src)) {
                 try {
