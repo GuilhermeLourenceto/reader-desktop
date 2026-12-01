@@ -472,3 +472,18 @@ test('retained complete local assets stay complete on a metadata-only restore', 
   assert.equal(next.novels[0].chapters[0].isDownloaded, true);
   assert.equal(next.novels[0].chapters[0].desktopAssetsCached, true);
 });
+
+test('different retained HTML never gets numbered images from another revision', () => {
+  const current = oldState();
+  const key = 'Novels/site/4/10/index.html';
+  const image = 'Novels/site/4/10/0.b64.png';
+  current.novels[0].chapters[0].desktopAssetsCached = false;
+  const incoming = structuredClone(current);
+  incoming.files[key] = 'different HTML';
+  incoming.files[image] = 'different revision image';
+  incoming.novels[0].chapters[0].desktopAssetsCached = true;
+  const { next } = planRestore(current, restore(incoming));
+  assert.equal(next.files[key], current.files[key]);
+  assert.equal(Object.hasOwn(next.files, image), false);
+  assert.equal(next.novels[0].chapters[0].desktopAssetsCached, false);
+});
