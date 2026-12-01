@@ -111,6 +111,47 @@ class DiskFiles {
     };
     await Promise.all(Array.from({ length: Math.min(8, pending.length) }, remove));
   }
+  // Only detach numbered image references when a new chapter revision is
+  // complete. Keep physical blobs for the current backup and recovery
+  // indexes; the existing startup pruning handles their eventual lifetime.
+  retireChapterImages(files, chapterKey, html) {
+    if (!/^Novels\/[^/]+\/\d+\/\d+\/index\.html$/.test(chapterKey)) return;
+    const prefix = chapterKey.slice(0, -'index.html'.length);
+    const candidates = new Set(Object.keys(files).filter(name =>
+      name.startsWith(prefix) &&
+      /^\d+\.b64\.png$/.test(name.slice(prefix.length)) &&
+      !html.includes(name.slice(prefix.length))));
+    if (!candidates.size) return;
+    // Broken, no-longer-referenced slots cannot serve any reader and must
+    // not cause an otherwise healthy replacement's ZIP export to fail.
+    for (const name of candidates) {
+      try { this.read(files[name]); }
+      catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') {
+          delete files[name];
+          candidates.delete(name);
+        } else candidates.delete(name); // Unknown I/O failure: retain.
+      }
+    }
+    if (!candidates.size) return;
+    // Imported HTML may reference another chapter's logical image key.
+    // Verify that before detaching healthy slots. Bound the synchronous
+    // work; on large or damaged libraries leave the healthy slots alone.
+    let inspected = 0, bytes = 0;
+    for (const [name, reference] of Object.entries(files)) {
+      if (name === chapterKey || !name.endsWith('/index.html')) continue;
+      try {
+        bytes += this.size(reference);
+        if (++inspected > 512 || bytes > 8 * 1024 * 1024) return;
+        const other = this.read(reference).toString('utf8');
+        for (const candidate of candidates)
+          if (other.includes(candidate) || other.includes(encodeURI(candidate)))
+            candidates.delete(candidate);
+        if (!candidates.size) return;
+      } catch { return; }
+    }
+    for (const name of candidates) delete files[name];
+  }
   prune(files, ...recoveryFiles) {
     // Recovery snapshots can refer to different versions of the same
     // logical chapter. Union the hashes, never merge their path keys.
