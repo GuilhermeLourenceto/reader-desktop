@@ -139,6 +139,7 @@ function App() {
   const cancelDownload = useRef(false);
   const downloading = useRef(false);
   const downloadRevision = useRef(0);
+  const offlineActivity = useRef({ active: new Set(), reader: null });
   const browseSession = useRef(null);
   const browseMarker = useRef(null);
   const mainRef = useRef(null);
@@ -387,8 +388,8 @@ function App() {
   const { openNovel, changeNovel, changeChapterRows, removeHistory } = createNovelActions({
     current, update, pendingProgress, progressTimer, setNovelId, setView,
   });
-  const { deleteDownloads, downloadChapters, startDownloads } = createDownloadActions({
-    downloading, cancelDownload, setNotice, setDownloadProgress, changeChapterRows, downloadRevision,
+  const { deleteDownloads, downloadChapters, startDownloads, refreshOfflineChapter } = createDownloadActions({
+    downloading, cancelDownload, setNotice, setDownloadProgress, changeChapterRows, downloadRevision, offlineActivity,
   });
   const { libraryAction } = createLibraryActions({
     current, update, downloading, cancelDownload, setNotice, downloadChapters, downloadRevision,
@@ -432,6 +433,7 @@ function App() {
     flushProgress, current, chapterLoadId, setReaderError, setChapterLoading,
     restoringScroll, pendingScroll, setHtml, setNovelId, setChapterId, setView,
     setReaderRevision, changeNovel, setNotice, downloading, downloadRevision,
+    offlineActivity, refreshOfflineChapter,
   });
   const onReaderLayout = useCallback(() => {
     const element = readerRef.current;
