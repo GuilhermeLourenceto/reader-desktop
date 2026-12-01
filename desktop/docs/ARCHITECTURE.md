@@ -58,6 +58,7 @@ Os arquivos de entrada `main.cjs`, `preload.cjs`, `renderer.jsx` e `plugin-worke
 - `domain/` não pode depender de React, Electron, DOM ou componentes da interface; `infrastructure/` não pode importar componentes React. O teste `architecture-boundaries.test.cjs` protege essa separação.
 - Não acrescentar regras extensas ao `renderer.jsx`; preferir controladores com dependências explícitas.
 - Não modificar o SDK em `vendor/` para adaptar a interface Desktop.
+- Downloads gravam cada imagem como blob imutável, mas publicam suas referências e o HTML em uma única transação por capítulo; não acumular imagens em memória nem publicar referências de uma revisão incompleta durante a preparação.
 - Preservar operações rápidas e responsivas: evitar serialização integral, leituras de disco, tráfego IPC e consultas de rede quando não houver mudanças. Limitar verificações síncronas, manter streaming e validar otimizações por contagem de operações ou benchmarks reproduzíveis. Nunca remover validação de integridade ou comprometer a recuperação de dados apenas para ganhar velocidade.
 - Para verificar imports relativos, rodar `npm test` (o teste `source-module-imports.test.cjs` verifica os caminhos locais).
 - Antes de distribuir, rodar `npm run build`, `npm run check`, testes Electron e empacotamento Windows/Linux.
