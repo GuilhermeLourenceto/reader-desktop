@@ -72,13 +72,18 @@ export function createNovelActions({ current, update, pendingProgress, progressT
     }
     const book = current.current.novels.find((item) => item.id === bookId);
     const chosen = new Set(ids);
-    if (book)
-      changeNovel({
-        ...book,
-        chapters: book.chapters.map((chapter) =>
-          chosen.has(chapter.id) ? { ...chapter, ...patch } : chapter,
-        ),
-      });
+    if (!book || !chosen.size) return;
+    const fields = Object.entries(patch);
+    let changed = false;
+    const chapters = book.chapters.map(chapter => {
+      if (!chosen.has(chapter.id) ||
+          fields.every(([key, value]) => Object.hasOwn(chapter, key) && Object.is(chapter[key], value)))
+        return chapter;
+      changed = true;
+      return { ...chapter, ...patch };
+    });
+    // Do not rerender or schedule a full-library save for identical flags.
+    if (changed) changeNovel({ ...book, chapters });
   };
   const removeHistory = (entries) => {
     const chosen = new Set(
