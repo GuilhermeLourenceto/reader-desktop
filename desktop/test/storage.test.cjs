@@ -255,3 +255,24 @@ test('pruning retains every recovery snapshot even when the same path refers to 
     ['current', 'previous', 'pending', 'before restore', 'older restore']);
   assert.throws(() => store.read(unused), /ENOENT/);
 });
+
+test('normal content storage supports a user-selected directory link', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-linked-content-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const target = path.join(root, 'other-drive');
+  const link = path.join(root, 'content');
+  fs.mkdirSync(target);
+  try {
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    if (error.code === 'EPERM' || error.code === 'EACCES') {
+      t.skip('Creating a directory link requires additional permission');
+      return;
+    }
+    throw error;
+  }
+  const store = new DiskFiles(link);
+  const reference = store.write(Buffer.from('linked chapter'));
+  assert.equal(store.read(reference).toString(), 'linked chapter');
+  assert.equal(fs.readFileSync(path.join(target, reference.slice(6)), 'utf8'), 'linked chapter');
+});
