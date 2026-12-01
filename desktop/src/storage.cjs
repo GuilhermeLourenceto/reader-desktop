@@ -122,21 +122,10 @@ class DiskFiles {
       /^\d+\.b64\.png$/.test(name.slice(prefix.length)) &&
       !html.includes(name.slice(prefix.length))));
     if (!candidates.size) return;
-    // Broken, no-longer-referenced slots cannot serve any reader and must
-    // not cause an otherwise healthy replacement's ZIP export to fail.
-    for (const name of candidates) {
-      try { this.read(files[name]); }
-      catch (error) {
-        if (error.code === 'ENOENT' || error.code === 'CORRUPT_FILE') {
-          delete files[name];
-          candidates.delete(name);
-        } else candidates.delete(name); // Unknown I/O failure: retain.
-      }
-    }
-    if (!candidates.size) return;
-    // Imported HTML may reference another chapter's logical image key.
-    // Verify that before detaching healthy slots. Bound the synchronous
-    // work; on large or damaged libraries leave the healthy slots alone.
+    // Do not hash the images themselves. Even a corrupt logical slot may
+    // still be needed by another chapter and repaired later by an import.
+    // Check references before detaching any slot. Bound synchronous work;
+    // on large or damaged libraries conservatively leave slots alone.
     let inspected = 0, bytes = 0;
     for (const [name, reference] of Object.entries(files)) {
       if (name === chapterKey || !name.endsWith('/index.html')) continue;
