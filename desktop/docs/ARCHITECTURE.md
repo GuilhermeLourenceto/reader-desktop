@@ -79,6 +79,8 @@ O caminho ZIP em streaming aceita até um milhão de entradas somadas entre o ZI
 
 Para backups diários, arquivos pequenos usam escrita ZIP única depois da verificação de SHA-256. O índice local fornece apenas dicas de deduplicação de arquivos grandes: a entrada importada e o blob existente continuam verificados, e arquivos diferentes/corrompidos são extraídos normalmente. A operação não depende de IDs iguais entre Android e PC; sem uma dica correspondente, usa o fluxo padrão.
 
+O workflow `archive-scale-stress.yml` exercita 80 mil obras, 480 mil capítulos, mais de 240 mil entradas ZIP, 3 GiB de payload sintético com deduplicação de blobs físicos, importação repetida e mesclagem. A verificação independente usa `java.util.zip.ZipFile`, a API de leitura do módulo Android original; não equivale a um teste em um dispositivo Android.
+
 ## Limitações conhecidas
 
 O estado React ainda mantém metadados da biblioteca em memória; `renderer.jsx` continua responsável por parte dos efeitos e pela composição do leitor. A modularização pode prosseguir em etapas pequenas, sem reescrita geral. Web Workers isolam a execução das extensões do renderer, mas não equivalem a processos com memória independente.

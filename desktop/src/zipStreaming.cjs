@@ -266,14 +266,14 @@ async function smallSource(files, value) {
     const handle = await fs.promises.open(filename, 'r');
     let bytes;
     try {
-      const buffer = Buffer.allocUnsafe(SMALL_ENTRY + 1);
+      const buffer = Buffer.allocUnsafe(Math.min(SMALL_ENTRY + 1, info.size + 1));
       let size = 0;
       while (size < buffer.length) {
         const { bytesRead } = await handle.read(buffer, size, buffer.length - size, size);
         if (!bytesRead) break;
         size += bytesRead;
       }
-      if (size > SMALL_ENTRY) return null;
+      if (size > info.size) return null;
       bytes = buffer.subarray(0, size);
     } finally { await handle.close(); }
     if (createHash('sha256').update(bytes).digest('hex') !== hash)

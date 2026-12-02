@@ -1,0 +1,52 @@
+name: Archive-scale backup (80k books / 3GiB)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/archive-scale-stress.yml'
+      - 'desktop/src/zipStreaming.cjs'
+      - 'desktop/src/backup.cjs'
+      - 'desktop/src/backup-worker.cjs'
+      - 'desktop/src/backupJobs.cjs'
+      - 'desktop/src/restorePlan.cjs'
+      - 'desktop/src/storage.cjs'
+      - 'desktop/test/archive-scale-stress.cjs'
+      - 'desktop/test/VerifyArchiveZip.java'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    name: 80k books, 480k chapters, ZIP64 and repeated transfer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: desktop
+          sparse-checkout-cone-mode: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm run build
+      - name: Full archive, Java ZipFile, repeated import and merge
+        env:
+          READER_VERIFY_JAVA_ZIP: '1'
+        run: node test/archive-scale-stress.cjs --full
