@@ -317,3 +317,57 @@ test('streaming export never removes a foreign destination temporary file', asyn
   assert.equal(fs.readFileSync(foreign, 'utf8'), 'foreign staging data');
   assert.deepEqual(fs.readdirSync(root).filter(n => n.startsWith('.reader-backup-')), []);
 });
+
+test('streaming import does not require a fixed free-space reserve or a working statfs probe', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-space-probe-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new DiskFiles(path.join(root, 'content'));
+  const archive = path.join(root, 'backup.zip');
+  const state = { ...emptyState(), files: store.import({
+    'Plugins/test/index.js': Buffer.from('exports.default = {}').toString('base64'),
+  }) };
+  await exportBackup({ state, contentDirectory: store.directory, filename: archive });
+  for (const probe of [
+    () => ({ type: 0n, bsize: 4096n, bavail: 1n }),
+    () => { throw Object.assign(new Error('Unsupported probe'), { code: 'ENOSYS' }); },
+  ]) {
+    const mocked = t.mock.method(fs, 'statfsSync', probe);
+    try {
+      const restored = await importBackup({ filename: archive, contentDirectory: store.directory });
+      assert.deepEqual(restored.state.files, state.files);
+    } finally { mocked.mock.restore(); }
+  }
+});
+
+test('sequential destination staging exports an Android-readable ZIP and leaves no workspace', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-sequential-export-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const contentDirectory = path.join(root, 'content');
+  const store = new DiskFiles(contentDirectory);
+  const state = { ...emptyState(), files: store.import({
+    'Plugins/test/index.js': Buffer.from('exports.default = {}').toString('base64'),
+  }) };
+  const filename = path.join(root, 'backup.zip');
+  await exportBackup({ state, contentDirectory, filename, forceSequentialDestination: true });
+  assert.deepEqual((await importBackup({ filename, contentDirectory })).state.files, state.files);
+  assert.equal(parseBackup(fs.readFileSync(filename)).state.files['Plugins/test/index.js'], Buffer.from('exports.default = {}').toString('base64'));
+  assert.deepEqual(fs.readdirSync(root).sort(), ['backup.zip', 'content']);
+});
+
+test('wrapped Android settings-only ZIP with unrelated files remains importable', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-wrapped-extra-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const contentDirectory = new DiskFiles(path.join(root, 'content')).directory;
+  const filename = path.join(root, 'android.zip');
+  const inner = new AdmZip();
+  inner.addFile('Version.json', Buffer.from(JSON.stringify({ formatVersion: 2, sections: { library: false, settings: true, plugins: false, downloadedFiles: false } })));
+  inner.addFile('Setting.json', Buffer.from('{"APP_LOCALE":"pt-BR"}'));
+  const wrapper = new AdmZip();
+  wrapper.addFile('Backup/data.zip', inner.toBuffer());
+  wrapper.addFile('Backup/README.txt', Buffer.from('unrelated'));
+  wrapper.addFile('.DS_Store', Buffer.from('unrelated'));
+  fs.writeFileSync(filename, wrapper.toBuffer());
+  const restored = await importBackup({ filename, contentDirectory });
+  assert.equal(restored.state.settings.APP_LOCALE, 'pt-BR');
+  assert.deepEqual(restored.state.files, {});
+});

@@ -233,26 +233,28 @@ async function inspectReset(profile, browserRoot, { browserHeaders = true } = {}
         } else await assertFile(filename, info, device, browserHeaders);
       }
     }
-    async function managedFiles(directory, pattern) {
-      if (!await safeDirectory(directory, device)) return;
+    async function managedFiles(directory, pattern, expectedDevice = device) {
+      const own = await safeDirectory(directory, expectedDevice);
+      if (!own) return;
       for (const name of await fsp.readdir(directory)) {
         if (!pattern.test(name)) continue;
         const filename = path.join(directory, name);
         const info = await getInfo(filename);
         if (!info) continue;
-        await assertFile(filename, info, device);
+        await assertFile(filename, info, own.dev);
         files.push(filename);
       }
     }
-    async function inspectAbandonedImports(directory) {
-      if (!await safeDirectory(directory, device)) return;
+    async function inspectAbandonedImports(directory, expectedDevice = device) {
+      const own = await safeDirectory(directory, expectedDevice);
+      if (!own) return;
       for (const name of await fsp.readdir(directory)) {
         if (!IMPORT_WORKSPACE.test(name)) continue;
         const workspace = path.join(directory, name);
         // An interrupted import can leave UUID-named extracted content here.
         // Only those known names are eligible; ZIPs, unknown files and their
         // parent directories remain untouched. A disguised ZIP fails closed.
-        await managedFiles(workspace, IMPORT_BLOB);
+        await managedFiles(workspace, IMPORT_BLOB, own.dev);
       }
     }
     for (const name of await fsp.readdir(root)) {
@@ -260,8 +262,12 @@ async function inspectReset(profile, browserRoot, { browserHeaders = true } = {}
       const info = await getInfo(filename);
       if (!info) continue;
       if (isProfile && (name === 'content' || name === 'diagnostics')) {
-        await managedFiles(filename, name === 'content' ? BLOB : LOG);
-        if (name === 'content') await inspectAbandonedImports(filename);
+        // A directly mounted content directory is the application's actual
+        // storage, even when it lives on another device. Keep the boundary
+        // for nested entries and reject links rather than following them.
+        const contentDevice = name === 'content' && info.isDirectory() ? info.dev : device;
+        await managedFiles(filename, name === 'content' ? BLOB : LOG, contentDevice);
+        if (name === 'content') await inspectAbandonedImports(filename, contentDevice);
       } else if (isProfile && ROOT_DATA.test(name)) {
         await assertFile(filename, info, device);
         files.push(filename);
@@ -278,12 +284,14 @@ async function inspectReset(profile, browserRoot, { browserHeaders = true } = {}
             sessionPaths.push(target);
           }
         }
-      } else if (BROWSER_DIRS.has(name.toLowerCase()) ||
-          (name.toLowerCase() === 'sharedstorage' && info.isDirectory())) {
-        if (!await safeDirectory(filename, device)) continue;
-        await scanBrowser(filename);
-      } else if (BROWSER_FILES.test(name)) {
-        await assertFile(filename, info, device, browserHeaders);
+      } else if (BROWSER_DIRS.has(name.toLowerCase()) || BROWSER_FILES.test(name)) {
+        // Chromium versions/platforms can change the representation of a
+        // known storage name. Inspect the actual type, never reject merely
+        // because a regular file replaced a directory (or vice versa).
+        if (info.isDirectory()) {
+          if (!await safeDirectory(filename, device)) continue;
+          await scanBrowser(filename);
+        } else await assertFile(filename, info, device, browserHeaders);
       }
       // Root-level exports and other ordinary files are not deleted by us.
     }

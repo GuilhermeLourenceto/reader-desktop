@@ -448,3 +448,24 @@ test('rejects malformed optional original Desktop settings metadata', () => {
   zip.updateFile('Version.json', Buffer.from(JSON.stringify(manifest)));
   assert.throws(() => parseBackup(zip.toBuffer()), /Reader Desktop inválidos/);
 });
+
+test('legacy parser accepts unrelated wrapper members without restoring them', () => {
+  const data = new AdmZip();
+  data.addFile('Version.json', Buffer.from(JSON.stringify({
+    formatVersion: 2, sections: { library: false, settings: true, plugins: false, downloadedFiles: false },
+  })));
+  data.addFile('Setting.json', Buffer.from('{"APP_LOCALE":"pt-BR"}'));
+  const outer = new AdmZip();
+  outer.addFile('Backup/data.zip', data.toBuffer());
+  outer.addFile('Backup/README.txt', Buffer.from('extra'));
+  assert.equal(parseBackup(outer.toBuffer()).state.settings.APP_LOCALE, 'pt-BR');
+});
+
+test('malformed legacy manifest falls back only when a legacy archive is present', () => {
+  const legacy = new AdmZip();
+  legacy.addFile('Version.json', Buffer.from('{broken'));
+  legacy.addFile('download.zip', new AdmZip().toBuffer());
+  assert.deepEqual(parseBackup(legacy.toBuffer()).state.novels, []);
+  legacy.deleteFile('download.zip');
+  assert.throws(() => parseBackup(legacy.toBuffer()), /Backup sem/);
+});

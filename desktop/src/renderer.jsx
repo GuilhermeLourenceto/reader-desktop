@@ -1329,11 +1329,11 @@ function App() {
               return result;
             }}
             onChooseBackupFolder={() => window.desktop.chooseBackupDirectory()}
-            onBackup={() =>
+            onBackup={(includeDownloads = true) =>
               run(async () => {
                 await persistNow();
                 const exported = await window.desktop.backup(
-                  snapshot(current.current),
+                  snapshot(current.current), includeDownloads,
                 );
                 if (exported)
                   setNotice(

@@ -47,12 +47,8 @@ function validateNovelDetails(detail) {
 
 // Mirror insertChapters: update source metadata by path while keeping all
 // local identity, reading, bookmark and download fields on existing rows.
-function mergeChapters(existing, incoming, novelId, firstId, page) {
+function mergeChapters(existing, incoming, novelId, firstId, page, maxChapters = 400000) {
   incoming = validateSourceItems(incoming, 'capítulos');
-  if (existing.length + incoming.length > 400000)
-    throw new Error(
-      'A lista de capítulos excede o limite seguro para esta obra.',
-    );
   const byPath = new Map(
     existing.map((chapter, index) => [
       chapter.path,
@@ -63,9 +59,14 @@ function mergeChapters(existing, incoming, novelId, firstId, page) {
       },
     ]),
   );
+  // The limit concerns unique retained chapters, not repeated page data.
+  // Existing oversized libraries can still refresh without growing.
+  const limit = Math.max(maxChapters, byPath.size);
   let id = firstId;
   incoming.forEach((chapter, index) => {
     const previous = byPath.get(chapter.path);
+    if (!previous && byPath.size >= limit)
+      throw new Error('A lista de capítulos excede o limite seguro para esta obra.');
     byPath.set(chapter.path, {
       ...(previous || {
         id: id++,

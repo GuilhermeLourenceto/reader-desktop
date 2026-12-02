@@ -262,20 +262,24 @@ export async function reloadInstalledPlugins() {
   const plugins = JSON.parse(
     localStorage.getItem(INSTALLED_PLUGINS_KEY) || '[]',
   );
-  const found = await Promise.all(
-    plugins.map(async plugin => ({
-      plugin,
-      exists: await window.desktop.file(
-        'exists',
-        `Plugins/${plugin.id}/index.js`,
-      ),
-    })),
-  );
-  localStorage.setItem(
-    INSTALLED_PLUGINS_KEY,
-    JSON.stringify(found.filter(item => item.exists).map(item => item.plugin)),
-  );
-  return found.filter(item => !item.exists).map(item => item.plugin.id);
+  // Never temporarily drop source metadata: a backup may contain the
+  // registry but not the code, and a save during this check must retain it.
+  const missing = new Set();
+  let index = 0;
+  const check = async () => {
+    while (index < plugins.length) {
+      const plugin = plugins[index++];
+      try {
+        if (!(await window.desktop.file('exists', `Plugins/${plugin.id}/index.js`)))
+          missing.add(plugin.id);
+      } catch (error) {
+        missing.add(plugin.id);
+        reportSourceFailure('SRC-BUNDLE-CHECK', error.message || 'Source bundle unavailable');
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, plugins.length) }, check));
+  return plugins.filter(plugin => missing.has(plugin.id)).map(plugin => plugin.id);
 }
 export const fetchNovel = async (id, path) =>
   (await loadPlugin(id))?.parseNovel(path);

@@ -225,3 +225,10 @@ test('continue prefers the last visited chapter, matching the original read butt
     2,
   );
 });
+
+test('chapter limits count only unique retained chapters and permit refresh above the current limit', () => {
+  const old = [{ id: 1, path: '/a', name: 'A' }, { id: 2, path: '/b', name: 'B' }];
+  assert.equal(mergeChapters(old, [{ path: '/a', name: 'Updated' }, { path: '/b' }], 1, 3, 1, 2).length, 2);
+  assert.equal(mergeChapters(old, [{ path: '/a', name: 'Updated' }], 1, 3, 1, 1).length, 2);
+  assert.throws(() => mergeChapters(old, [{ path: '/c' }], 1, 3, 1, 2), /limite seguro/);
+});

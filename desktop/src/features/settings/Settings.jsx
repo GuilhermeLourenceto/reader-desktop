@@ -55,7 +55,7 @@ export default function Settings({
       disabled={busy}
       onClick={action || (() => setPage(key))}
     >
-      <SettingIcon name={key} />
+      <SettingIcon name={key === 'backup-light' ? 'backup' : key} />
       <span className="setting-copy">
         <strong>{title}</strong>
         <small>{description}</small>
@@ -358,7 +358,13 @@ export default function Settings({
               'backup',
               'Exportar backup',
               'Salvar uma cópia dos seus dados',
-              onBackup,
+              () => onBackup(true),
+            )}
+            {row(
+              'backup-light',
+              'Exportar backup sem downloads',
+              'Preservar biblioteca, progresso, fontes e configurações sem capítulos offline',
+              () => onBackup(false),
             )}
             {row(
               'backup-restore',

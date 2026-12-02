@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('desktop', {
   request: (url, init) => ipcRenderer.invoke('request', url, init),
   cancelRequest: id => ipcRenderer.invoke('cancel-request', id),
   cancelRequests: () => ipcRenderer.invoke('cancel-requests'),
-  backup: state => ipcRenderer.invoke('backup', state),
+  backup: (state, includeDownloads = true) => ipcRenderer.invoke('backup', state, includeDownloads),
   chooseBackupDirectory: () => ipcRenderer.invoke('choose-backup-directory'),
   restore: () => ipcRenderer.invoke('restore'),
   resetData: () => ipcRenderer.invoke('reset-data'),

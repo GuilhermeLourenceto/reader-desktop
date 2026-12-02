@@ -253,3 +253,32 @@ test('after destructive phase begins and for legacy markers, cancellation is ref
   assert.equal(canCancelReset(profile), false);
   assert.equal(cancelPendingReset(profile), false);
 });
+
+test('recognized browser names accept either regular files or directories without following links', async t => {
+  const { profile, put } = fixture(t);
+  put('Cache', 'regular data');
+  put('QuotaManager/database', 'regular data');
+  await inspectReset(profile, profile);
+  put('QuotaManager/backup.zip', Buffer.from('504b0506' + '00'.repeat(18), 'hex'));
+  await assert.rejects(inspectReset(profile, profile), /RESET_ARCHIVE/);
+});
+
+test('directly mounted content storage may be on a different device', async t => {
+  const { profile, put, reset } = fixture(t);
+  const blob = put('content/' + 'a'.repeat(64), 'owned blob');
+  const archive = put('content/manual.zip', 'untouched');
+  const content = path.join(profile, 'content');
+  const original = fs.promises.lstat.bind(fs.promises);
+  const mock = t.mock.method(fs.promises, 'lstat', async filename => {
+    const info = await original(filename);
+    if (filename === content || filename.startsWith(content + path.sep)) info.dev += 1;
+    return info;
+  });
+  try {
+    await inspectReset(profile, profile);
+    markReset(profile);
+    await reset();
+    assert.equal(fs.existsSync(blob), false);
+    assert.equal(fs.readFileSync(archive, 'utf8'), 'untouched');
+  } finally { mock.mock.restore(); }
+});

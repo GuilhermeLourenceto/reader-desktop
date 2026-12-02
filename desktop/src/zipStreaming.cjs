@@ -22,6 +22,26 @@ const ALREADY_COMPRESSED = /\.(?:png|jpe?g|gif|webp|avif|heic|woff2?|mp3|m4a|ogg
 // The Linux FUSE filesystem type (rclone, SSHFS, etc). ZIP central-directory
 // reads cause many remote seeks; one sequential copy is substantially faster.
 const FUSE_SUPER_MAGIC = 0x65735546;
+const REMOTE_FS = new Set([FUSE_SUPER_MAGIC, 0x6969, 0xff534d42, 0xfe534d42, 0x517b]);
+
+// Filesystem probes are advisory. Some removable, virtual and network
+// volumes do not implement statfs or report synthetic capacity values.
+function filesystemInfo(filename) {
+  try { return typeof fs.statfsSync === 'function' ? fs.statfsSync(filename, { bigint: true }) : null; }
+  catch { return null; }
+}
+
+function isRemoteVolume(filename) {
+  if (process.platform === 'win32' && filename.startsWith('\\\\')) return true;
+  const info = filesystemInfo(filename);
+  return !!info && REMOTE_FS.has(Number(info.type) >>> 0);
+}
+
+function freeBytes(filename) {
+  const info = filesystemInfo(filename);
+  if (!info || info.bsize <= 0 || info.bavail < 0) return null;
+  return BigInt(info.bsize) * BigInt(info.bavail);
+}
 
 class ZipWriter {
   constructor(filename) {
@@ -193,22 +213,25 @@ async function addJson(zip, name, data, progress) {
   await zip.add(name, () => Readable.from([bytes]), true, undefined, progress);
 }
 
-async function exportBackup({ state, contentDirectory, filename, includeDownloads = true, progress = () => {} }) {
+async function exportBackup({ state, contentDirectory, filename, includeDownloads = true, progress = () => {}, forceSequentialDestination = false }) {
   const workspace = await fs.promises.mkdtemp(
     path.join(path.dirname(filename), '.reader-backup-'),
   );
   // Each export owns its private workspace, including the final staging ZIP.
   // Keep it on the destination filesystem for the final atomic rename.
   const temp = path.join(workspace, 'export.zip.tmp');
+  let staging = workspace;
   const files = { directory: contentDirectory };
-  let count = 0;
+  // Account for the manifest, settings, categories, registry and nested
+  // archives too, so the export cannot exceed its own import entry budget.
+  let count = includeDownloads ? 6 : 5;
   const addStored = async (zip, name, value, compress) => {
     if (++count > MAX_ENTRIES) throw new Error('Backup contém entradas demais');
     const { open, hash } = sourceOf(files, value);
     await zip.add(name, open, compress, hash, progress);
   };
   const nested = async (prefix, archive) => {
-    const filename = path.join(workspace, archive);
+    const filename = path.join(staging, archive);
     const zip = await new ZipWriter(filename).open();
     try {
       for (const [name, value] of Object.entries(state.files)) {
@@ -224,13 +247,18 @@ async function exportBackup({ state, contentDirectory, filename, includeDownload
     return filename;
   };
   try {
+    // FUSE/remote volumes may not support patching ZIP local headers. Build
+    // on a seekable temporary volume and publish with a sequential copy.
+    if (forceSequentialDestination || isRemoteVolume(path.dirname(filename)))
+      staging = await fs.promises.mkdtemp(path.join(os.tmpdir(), '.reader-backup-'));
+    const stagedZip = path.join(staging, 'export.zip.tmp');
     // Validate every name, including files not selected for the archive.
     // Otherwise an invalid entry could be silently omitted.
     for (const name of Object.keys(state.files)) safePath(name);
     const pluginZip = await nested('Plugins/', ZipBackupName.PLUGINS);
     const novelZip = includeDownloads
       ? await nested('Novels/', ZipBackupName.NOVEL_FILES) : null;
-    const zip = await new ZipWriter(temp).open();
+    const zip = await new ZipWriter(stagedZip).open();
     try {
       await addJson(zip, BackupEntryName.VERSION, {
         appVersion: require('../package.json').version,
@@ -263,8 +291,12 @@ async function exportBackup({ state, contentDirectory, filename, includeDownload
       await addJson(zip, BackupEntryName.PLUGIN_METADATA, state.plugins, progress);
       await zip.add(ZipBackupName.PLUGINS, () => fs.createReadStream(pluginZip),
         false, undefined, progress);
-      if (novelZip) await zip.add(ZipBackupName.NOVEL_FILES,
-        () => fs.createReadStream(novelZip), false, undefined, progress);
+      await fs.promises.unlink(pluginZip);
+      if (novelZip) {
+        await zip.add(ZipBackupName.NOVEL_FILES,
+          () => fs.createReadStream(novelZip), false, undefined, progress);
+        await fs.promises.unlink(novelZip);
+      }
       for (const [name, value] of Object.entries(state.files)) {
         if (name.startsWith('Covers/'))
           await addStored(zip, name, value, false);
@@ -279,10 +311,21 @@ async function exportBackup({ state, contentDirectory, filename, includeDownload
       await zip.abort();
       throw error;
     }
+    if (staging !== workspace) {
+      await pipeline(fs.createReadStream(stagedZip), new Transform({
+        transform(chunk, _encoding, callback) { progress(chunk.length); callback(null, chunk); },
+      }), fs.createWriteStream(temp, { flags: 'wx' }));
+      if ((await fs.promises.stat(temp)).size !== (await fs.promises.stat(stagedZip)).size)
+        throw new Error('Cópia do backup incompleta');
+    }
     await fs.promises.rename(temp, filename);
     return { missingCount: 0 };
   } finally {
-    await fs.promises.rm(workspace, { recursive: true, force: true });
+    try {
+      if (staging !== workspace) await fs.promises.rm(staging, { recursive: true, force: true });
+    } finally {
+      await fs.promises.rm(workspace, { recursive: true, force: true });
+    }
   }
 }
 
@@ -311,13 +354,9 @@ function inspect(directory, budget) {
 async function copyEntry(entry, destination, limit, progress, returnBuffer = false) {
   if (entry.uncompressedSize > limit)
     throw new Error('Entrada ZIP excede o limite individual de segurança');
-  if (destination && typeof fs.statfsSync === 'function') {
-    const space = fs.statfsSync(path.dirname(destination));
-    const free = BigInt(space.bavail) * BigInt(space.bsize);
-    const required = BigInt(entry.uncompressedSize) + 128n * 1024n * 1024n;
-    if (required > free)
-      throw new Error('Espaço livre insuficiente para restaurar este backup');
-  }
+  // The bounded write and OS quota are authoritative. Do not reject a
+  // small file because of an arbitrary free-space reserve or an unreliable
+  // network filesystem capacity report.
   let size = 0, crc = 0;
   const hash = createHash('sha256');
   const chunks = [];
@@ -355,26 +394,29 @@ async function copyEntry(entry, destination, limit, progress, returnBuffer = fal
 async function localizeRemoteArchive(filename, workspace, progress, forceLocalStage) {
   // Local disks already support fast random-access ZIP reads; never duplicate
   // a multi-gigabyte archive just because its file is large.
-  const remoteFuse = process.platform === 'linux' &&
-    typeof fs.statfsSync === 'function' &&
-    fs.statfsSync(filename).type === FUSE_SUPER_MAGIC;
-  if (!remoteFuse && !forceLocalStage) return filename;
+  if (!isRemoteVolume(filename) && !forceLocalStage) return filename;
   const size = (await fs.promises.stat(filename)).size;
-  const space = fs.statfsSync(workspace);
-  const available = BigInt(space.bavail) * BigInt(space.bsize);
-  // Keep importing directly if staging would exhaust the local filesystem.
-  if (BigInt(size) + 128n * 1024n * 1024n > available) return filename;
+  const available = freeBytes(workspace);
+  // Staging is an optimization, never a prerequisite for a valid archive.
+  if ((available === null && !forceLocalStage) ||
+      (available !== null && BigInt(size) > available)) return filename;
   const staged = path.join(workspace, 'source.zip');
-  await pipeline(
-    fs.createReadStream(filename),
-    new Transform({
-      transform(chunk, _encoding, callback) {
-        progress(chunk.length);
-        callback(null, chunk);
-      },
-    }),
-    fs.createWriteStream(staged, { flags: 'wx' }),
-  );
+  try {
+    await pipeline(
+      fs.createReadStream(filename),
+      new Transform({
+        transform(chunk, _encoding, callback) {
+          progress(chunk.length);
+          callback(null, chunk);
+        },
+      }),
+      fs.createWriteStream(staged, { flags: 'wx' }),
+    );
+  } catch (error) {
+    await fs.promises.rm(staged, { force: true });
+    if (['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code)) return filename;
+    throw error;
+  }
   if ((await fs.promises.stat(staged)).size !== size)
     throw new Error('Cópia local do backup incompleta');
   return staged;
@@ -403,10 +445,8 @@ async function importBackup({
       if (candidates.length === 1) {
         const dataName = candidates[0];
         prefix = dataName.slice(0, -'data.zip'.length);
-        const allowed = new Set(['data.zip','plugins.zip','novel-files.zip','download.zip']
-          .map(x => prefix + x));
-        if ([...outer.keys()].some(name => !allowed.has(name)))
-          throw new Error('Estrutura externa inválida');
+        // Other safe-path entries (README, OS metadata, etc.) are not
+        // extracted. Required LNReader members must still be unambiguous.
         const nestedName = path.join(workspace, 'data.zip');
         await copyEntry(outer.get(dataName), nestedName, Number.MAX_SAFE_INTEGER, progress);
         metadata = inspect(await unzipper.Open.file(nestedName), budget);
@@ -505,16 +545,20 @@ async function importBackup({
       if (!chosen) throw new Error('Backup sem ' + archive);
       const nestedFile = path.join(workspace, randomUUID() + '.zip');
       await copyEntry(chosen, nestedFile, Number.MAX_SAFE_INTEGER, progress);
-      const entries = inspect(await unzipper.Open.file(nestedFile), budget);
-      for (const [name, entry] of entries) {
-        const target = base ? base + name : name;
-        if (androidLibrary && target.startsWith('Novels/')) {
-          const relative = target.slice('Novels/'.length);
-          const [pluginId, novelId] = relative.split('/');
-          if (!libraryNovelKeys.has(pluginId + '/' + novelId)) continue;
+      try {
+        const entries = inspect(await unzipper.Open.file(nestedFile), budget);
+        for (const [name, entry] of entries) {
+          const target = base ? base + name : name;
+          if (androidLibrary && target.startsWith('Novels/')) {
+            const relative = target.slice('Novels/'.length);
+            const [pluginId, novelId] = relative.split('/');
+            if (!libraryNovelKeys.has(pluginId + '/' + novelId)) continue;
+          }
+          if (base || target.startsWith('Novels/') || target.startsWith('Plugins/'))
+            await store(target, entry);
         }
-        if (base || target.startsWith('Novels/') || target.startsWith('Plugins/'))
-          await store(target, entry);
+      } finally {
+        await fs.promises.rm(nestedFile, { force: true });
       }
     };
     if (isV2) {

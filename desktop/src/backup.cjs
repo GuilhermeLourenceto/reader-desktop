@@ -82,9 +82,9 @@ function unwrapBackup(entries, budget) {
     ZipBackupName.NOVEL_FILES,
     ZipBackupName.DOWNLOAD,
   ];
-  const allowed = new Set(archiveNames.map(name => prefix + name));
-  if ([...entries.keys()].some(name => !allowed.has(name)))
-    throw new Error('Estrutura externa do backup inválida');
+  // Ignore unrelated safe-path members in a wrapper, as they are not
+  // restored. Duplicate data.zip candidates and missing required archives
+  // are still rejected.
 
   // Android includes only the archives selected in the backup options.
   // A settings-only or plugins-only backup need not contain novel-files.zip.
@@ -125,7 +125,11 @@ function parseBackupEntries(
     entries.has(name)
       ? JSON.parse(entries.get(name).toString('utf8'))
       : fallback;
-  const version = json(BackupEntryName.VERSION, {});
+  let version = {};
+  try {
+    const candidate = json(BackupEntryName.VERSION, {});
+    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) version = candidate;
+  } catch { /* Match Android's legacy fallback for a malformed manifest. */ }
   if (version.formatVersion && ![1, 2].includes(version.formatVersion))
     throw new Error('Versão de backup não suportada');
   // Android interprets v2 without a section manifest as a legacy backup.
@@ -229,10 +233,11 @@ function parseBackupEntries(
     const registry = state.settings[INSTALLED_PLUGINS_KEY];
     if (!entries.has(BackupEntryName.PLUGIN_METADATA) && registry == null)
       missingSections.push('plugins');
-    state.plugins = json(
-      BackupEntryName.PLUGIN_METADATA,
-      typeof registry === 'string' ? JSON.parse(registry) : registry ?? [],
-    );
+    // Prefer the explicit v2 registry. Do not eagerly parse an obsolete
+    // Setting.json registry when the selected Plugins.json is valid.
+    state.plugins = entries.has(BackupEntryName.PLUGIN_METADATA)
+      ? json(BackupEntryName.PLUGIN_METADATA, [])
+      : (typeof registry === 'string' ? JSON.parse(registry) : registry ?? []);
     if (
       !Array.isArray(state.plugins) ||
       state.plugins.some(

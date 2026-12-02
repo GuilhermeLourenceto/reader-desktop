@@ -789,7 +789,7 @@ app
     register('cancel-request', (id) => requests.cancel(id));
     register('cancel-requests', () => requests.cancelAll());
     mainWindow.webContents.on('destroyed', () => requests.cancelAll());
-    register('backup', async (input) => {
+    register('backup', async (input, includeDownloads = true) => {
       // Save the supplied snapshot before yielding to the file chooser.
       // A later save or download must not be overwritten by this old input.
       merge(input);
@@ -803,6 +803,7 @@ app
         state,
         contentDirectory: diskFiles.directory,
         filename: result.filePath,
+        includeDownloads: includeDownloads !== false,
       });
       return exported;
     });
