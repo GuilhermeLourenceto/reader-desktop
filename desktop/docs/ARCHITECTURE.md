@@ -73,6 +73,8 @@ A consulta de espaço livre é apenas uma otimização: a importação em stream
  
 A inicialização diferencia uma biblioteca ausente de uma biblioteca inacessível (permissão, erro de E/S ou volume indisponível), sem recriar o índice ou podar blobs quando uma cópia de recuperação não pode ser lida. Backups de inicialização aguardam as verificações periódicas se o disco escolhido estiver indisponível. A restauração pode reparar fontes e capas locais ausentes ou corrompidas, mantendo as versões locais válidas. Gêneros em lista são exportados como texto para o banco Android, com a lista original preservada nos metadados opcionais do Desktop. Resoluções DNS interrompidas ou travadas liberam a fila sem iniciar uma conexão tardia.
 
+A escrita ZIP usa encadeamento de streams com propagação de falhas para fechar os arquivos de origem quando o destino falha; metadados limitados são lidos em um único buffer, reduzindo cópias e hashes redundantes sem remover a verificação CRC ou SHA-256 dos blobs.
+
 ## Limitações conhecidas
 
 O estado React ainda mantém metadados da biblioteca em memória; `renderer.jsx` continua responsável por parte dos efeitos e pela composição do leitor. A modularização pode prosseguir em etapas pequenas, sem reescrita geral. Web Workers isolam a execução das extensões do renderer, mas não equivalem a processos com memória independente.

@@ -6,7 +6,7 @@ const os = require('node:os');
 const { createHash, randomBytes } = require('node:crypto');
 const { DiskFiles } = require('../src/storage.cjs');
 const { emptyState, parseBackup } = require('../dist/backup.cjs');
-const { exportBackup, importBackup } = require('../dist/zipStreaming.cjs');
+const { ZipWriter, exportBackup, importBackup } = require('../dist/zipStreaming.cjs');
 const AdmZip = require('adm-zip');
 const { planRestore } = require('../src/restorePlan.cjs');
 
@@ -402,4 +402,28 @@ test('streaming export uses Android text genres and restores the original Deskto
   const zip = new AdmZip(filename);
   assert.equal(JSON.parse(zip.readAsText('NovelAndChapters/1.json')).genres, 'Fantasy, Action');
   assert.deepEqual((await importBackup({ filename, contentDirectory })).state.novels[0].genres, state.novels[0].genres);
+});
+
+test('ZIP destination write failure destroys upstream streams without publishing an archive', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-stream-write-failure-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { Readable } = require('node:stream');
+  const writer = await new ZipWriter(path.join(root, 'staging.zip')).open();
+  let chunks = 0;
+  const input = new Readable({
+    read() {
+      if (++chunks <= 100) this.push(randomBytes(64 * 1024));
+      else this.push(null);
+    },
+  });
+  const write = writer.write.bind(writer);
+  let writes = 0;
+  writer.write = async data => {
+    if (++writes > 1) throw Object.assign(new Error('Disconnected volume'), { code: 'EIO' });
+    return write(data);
+  };
+  try {
+    await assert.rejects(writer.add('chapter.html', () => input, true), /Disconnected volume/);
+    assert.equal(input.destroyed, true);
+  } finally { await writer.abort(); }
 });

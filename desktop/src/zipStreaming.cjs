@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { randomUUID, createHash } = require('node:crypto');
-const { Readable, Transform } = require('node:stream');
+const { Readable, Transform, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const unzipper = require('unzipper');
 const { safePath, parseBackupEntries, desktopGenreOverrides, androidNovelRecord } = require('./backup.cjs');
@@ -99,29 +99,32 @@ class ZipWriter {
     header.writeUInt16LE(16, 32 + title.length);
     await this.write(header);
     let crc = 0, plain = 0, packed = 0;
-    const digest = createHash('sha256');
+    // Only content-addressed blobs require SHA-256. Metadata and nested
+    // ZIP containers already have a CRC and need no redundant second hash.
+    const digest = expectedHash ? createHash('sha256') : null;
     const measure = new Transform({
       transform(chunk, _encoding, callback) {
         plain += chunk.length;
         crc = zlib.crc32(chunk, crc);
-        digest.update(chunk);
+        digest?.update(chunk);
         progress(chunk.length);
         callback(null, chunk);
       },
     });
     const input = openSource();
-    const output = compressed
-      ? input.pipe(measure).pipe(zlib.createDeflateRaw())
-      : input.pipe(measure);
-    // A failed source must reject the ZIP rather than emitting an unhandled
-    // stream error or publishing an incomplete archive.
-    input.on('error', error => output.destroy(error));
-    if (compressed) measure.on('error', error => output.destroy(error));
-    for await (const chunk of output) {
-      packed += chunk.length;
-      await this.write(chunk);
-    }
-    const hash = digest.digest('hex');
+    const sink = new Writable({
+      write: (chunk, _encoding, callback) => {
+        this.write(chunk).then(() => {
+          packed += chunk.length;
+          callback();
+        }, callback);
+      },
+    });
+    // pipeline closes all upstream streams on ENOSPC, disconnection or
+    // read/write errors, avoiding leaked file handles on removable drives.
+    if (compressed) await pipeline(input, measure, zlib.createDeflateRaw(), sink);
+    else await pipeline(input, measure, sink);
+    const hash = digest?.digest('hex');
     if (expectedHash && expectedHash !== hash)
       throw new Error('Arquivo offline corrompido (SHA-256); exportação cancelada');
     // Patch the known CRC and ZIP64 sizes in-place. A descriptor with a
@@ -379,8 +382,10 @@ async function copyEntry(entry, destination, limit, progress, returnBuffer = fal
   // small file because of an arbitrary free-space reserve or an unreliable
   // network filesystem capacity report.
   let size = 0, crc = 0;
-  const hash = createHash('sha256');
-  const chunks = [];
+  const hash = returnBuffer ? null : createHash('sha256');
+  // The declared metadata size is already bounded. Fill one buffer rather
+  // than holding every chunk plus a second concatenated copy in memory.
+  const bytes = returnBuffer ? Buffer.allocUnsafe(entry.uncompressedSize) : null;
   const verify = new Transform({
     transform(chunk, _encoding, callback) {
       size += chunk.length;
@@ -389,15 +394,15 @@ async function copyEntry(entry, destination, limit, progress, returnBuffer = fal
         return;
       }
       crc = zlib.crc32(chunk, crc);
-      hash.update(chunk);
+      hash?.update(chunk);
       progress(chunk.length);
-      if (returnBuffer) chunks.push(chunk);
+      if (returnBuffer) chunk.copy(bytes, size - chunk.length);
       callback(null, chunk);
     },
   });
   if (returnBuffer) {
-    await pipeline(entry.stream(), verify, new Transform({
-      transform(_chunk, _encoding, callback) { callback(); },
+    await pipeline(entry.stream(), verify, new Writable({
+      write(_chunk, _encoding, callback) { callback(); },
     }));
   } else {
     await pipeline(entry.stream(), verify, fs.createWriteStream(destination, { flags: 'wx' }));
@@ -409,7 +414,7 @@ async function copyEntry(entry, destination, limit, progress, returnBuffer = fal
     throw new Error('Entrada ZIP sem CRC-32 verificável');
   if ((expected >>> 0) !== (crc >>> 0))
     throw new Error('CRC incorreto no backup');
-  return returnBuffer ? Buffer.concat(chunks) : hash.digest('hex');
+  return returnBuffer ? bytes : hash.digest('hex');
 }
 
 async function localizeRemoteArchive(filename, workspace, progress, forceLocalStage) {
