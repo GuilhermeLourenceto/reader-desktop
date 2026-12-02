@@ -22,6 +22,7 @@ const progress = () => {
       filename: workerData.filename,
       contentDirectory: workerData.contentDirectory, progress,
       deferCleanup: workerData.deferCleanup === true,
+      existingFiles: workerData.existingFiles || {},
     });
     parentPort.postMessage({ ok: true, restored });
   } else {

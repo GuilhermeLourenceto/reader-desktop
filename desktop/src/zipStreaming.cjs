@@ -253,6 +253,39 @@ function sourceOf(files, value) {
   };
 }
 
+// Small content-addressed blobs can use the same single-write ZIP path.
+// The known hash is always checked, including when the file was damaged.
+async function smallSource(files, value) {
+  if (typeof value === 'string' && /^@file:[a-f0-9]{64}$/.test(value)) {
+    const hash = value.slice(6);
+    const filename = path.join(files.directory, hash);
+    const info = await fs.promises.stat(filename);
+    if (info.size > SMALL_ENTRY) return null;
+    // Read at most SMALL_ENTRY + 1 even if an external process replaces
+    // the blob between stat and read.
+    const handle = await fs.promises.open(filename, 'r');
+    let bytes;
+    try {
+      const buffer = Buffer.allocUnsafe(SMALL_ENTRY + 1);
+      let size = 0;
+      while (size < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, size, buffer.length - size, size);
+        if (!bytesRead) break;
+        size += bytesRead;
+      }
+      if (size > SMALL_ENTRY) return null;
+      bytes = buffer.subarray(0, size);
+    } finally { await handle.close(); }
+    if (createHash('sha256').update(bytes).digest('hex') !== hash)
+      throw new Error('Arquivo offline corrompido (SHA-256); exportação cancelada');
+    return bytes;
+  }
+  const size = Buffer.isBuffer(value) ? value.length : Buffer.byteLength(value, 'base64');
+  return size <= SMALL_ENTRY
+    ? (Buffer.isBuffer(value) ? value : Buffer.from(value, 'base64'))
+    : null;
+}
+
 async function addJson(zip, name, data, progress, budget) {
   const bytes = Buffer.from(JSON.stringify(data));
   budget.total += bytes.length;
@@ -290,6 +323,11 @@ async function exportBackupAttempt({ state, contentDirectory, filename, includeD
   let count = includeDownloads ? 6 : 5;
   const addStored = async (zip, name, value, compress) => {
     if (++count > MAX_ENTRIES) throw new Error('Backup contém entradas demais');
+    const small = await smallSource(files, value);
+    if (small !== null) {
+      await zip.addBuffer(name, small, compress, progress);
+      return;
+    }
     const { open, hash } = sourceOf(files, value);
     await zip.add(name, open, compress, hash, progress);
   };
@@ -447,7 +485,7 @@ async function copyEntry(entry, destination, limit, progress, returnBuffer = fal
       callback(null, chunk);
     },
   });
-  if (returnBuffer) {
+  if (returnBuffer || destination === null) {
     await pipeline(entry.stream(), verify, new Writable({
       write(_chunk, _encoding, callback) { callback(); },
     }));
@@ -498,7 +536,7 @@ async function localizeRemoteArchive(filename, workspace, progress, forceLocalSt
 
 async function importBackup({
   filename, contentDirectory, progress = () => {}, forceLocalStage = false,
-  deferCleanup = false,
+  deferCleanup = false, existingFiles = {},
 }) {
   const workspace = await fs.promises.mkdtemp(
     path.join(contentDirectory, '.reader-import-'),
@@ -594,6 +632,22 @@ async function importBackup({
     // file first. Large payloads still use bounded disk streams.
     const contentStore = new DiskFiles(contentDirectory);
     const verifiedHashes = new Set();
+    // A prior logical path is only a hint. Never skip CRC/SHA verification
+    // of the incoming entry or trust an old hash without checking its blob.
+    async function verifyExisting(hash) {
+      if (verifiedHashes.has(hash)) return true;
+      try {
+        const digest = createHash('sha256');
+        for await (const chunk of fs.createReadStream(path.join(contentDirectory, hash)))
+          digest.update(chunk);
+        const valid = digest.digest('hex') === hash;
+        if (valid) verifiedHashes.add(hash);
+        return valid;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return false;
+      }
+    }
     const store = async (name, entry) => {
       safePath(name);
       if (entry.uncompressedSize <= SMALL_ENTRY) {
@@ -612,6 +666,23 @@ async function importBackup({
         }
         restored.state.files[name] = '@file:' + hash;
         return;
+      }
+      const hint = Object.hasOwn(existingFiles, name) ? existingFiles[name] : null;
+      if (typeof hint === 'string' && /^@file:[a-f0-9]{64}$/.test(hint)) {
+        const expected = hint.slice(6);
+        let matchesSize = false;
+        try {
+          const info = await fs.promises.stat(path.join(contentDirectory, expected));
+          matchesSize = info.isFile() && info.size === entry.uncompressedSize;
+        } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        if (matchesSize) {
+          const hash = await copyEntry(entry, null, Number.MAX_SAFE_INTEGER, progress);
+          if (verifiedHashes.has(hash) || (hash === expected && await verifyExisting(hash))) {
+            restored.state.files[name] = '@file:' + hash;
+            return;
+          }
+          // Changed or damaged data: extract normally on a second pass.
+        }
       }
       const tmp = path.join(workspace, randomUUID());
       const hash = await copyEntry(entry, tmp, Number.MAX_SAFE_INTEGER, progress);

@@ -771,3 +771,19 @@ test('identical chapter patches do not rerender or schedule another save', () =>
   assert.equal(updates, 1);
   assert.equal(current.current.novels[0].chapters[0].bookmark, false);
 });
+
+test('explicitly selected offline archive books can reset reading without removing their files', async () => {
+  const current = ref({ novels: [
+    { id: 1, inLibrary: false, chapters: [{ id: 10, progress: 95, isDownloaded: true, bookmark: true }] },
+    { id: 2, inLibrary: false, chapters: [{ id: 20, progress: 10 }] },
+  ] });
+  const { libraryAction } = loadFeature('library/libraryActions.js', {}, {
+    window: { confirm: () => true },
+  }).createLibraryActions({ current, update: state => { current.current = state; } });
+  await libraryAction('reset', [1, 2]);
+  assert.equal(current.current.novels[0].chapters[0].progress, 0);
+  assert.equal(current.current.novels[0].chapters[0].isDownloaded, true);
+  assert.equal(current.current.novels[0].chapters[0].bookmark, true);
+  assert.equal(current.current.novels[0].inLibrary, false);
+  assert.equal(current.current.novels[1].chapters[0].progress, 10);
+});

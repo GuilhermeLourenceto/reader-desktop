@@ -8,6 +8,8 @@ on:
       - '.github/workflows/giant-library-stress.yml'
       - 'desktop/src/backup.cjs'
       - 'desktop/src/backup-worker.cjs'
+      - 'desktop/src/zipStreaming.cjs'
+      - 'desktop/src/backupJobs.cjs'
       - 'desktop/src/storage.cjs'
       - 'desktop/src/restorePlan.cjs'
       - 'desktop/test/backup.test.cjs'

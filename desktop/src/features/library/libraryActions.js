@@ -9,7 +9,8 @@ export function createLibraryActions({
   const libraryAction = async (action, ids) => {
     const chosen = new Set(ids);
     const books = current.current.novels.filter(
-      (book) => chosen.has(book.id) && book.inLibrary,
+      (book) => chosen.has(book.id) && (book.inLibrary ||
+        (action !== 'remove' && book.chapters.some(chapter => chapter.isDownloaded))),
     );
     const eligible = new Set(books.map(book => book.id));
     if (!books.length) return;

@@ -476,3 +476,38 @@ test('local cover uses Android storage-relative path while Desktop keeps its exa
   assert.equal(JSON.parse(new AdmZip(filename).readAsText('NovelAndChapters/5.json')).cover, '/Novels/site/5/cover.png');
   assert.deepEqual((await importBackup({ filename, contentDirectory: store.directory })).state.novels, state.novels);
 });
+
+test('daily large-file restore avoids temporary payloads only for verified unchanged bytes', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-large-repeat-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new DiskFiles(path.join(root, 'content'));
+  const data = randomBytes(512 * 1024);
+  const ref = store.write(data);
+  const key = 'Plugins/site/asset.png';
+  const filename = path.join(root, 'backup.zip');
+  await exportBackup({ state: { ...emptyState(), files: { [key]: ref } },
+    filename, contentDirectory: store.directory });
+  const original = fs.createWriteStream;
+  let payloadWrites = 0;
+  const mock = t.mock.method(fs, 'createWriteStream', (name, ...args) => {
+    if (/^[a-f0-9-]{36}$/i.test(path.basename(name))) payloadWrites++;
+    return original(name, ...args);
+  });
+  const input = { filename, contentDirectory: store.directory, existingFiles: { [key]: ref } };
+  try {
+    const same = await importBackup(input);
+    assert.equal(same.state.files[key], ref);
+    assert.equal(payloadWrites, 0);
+    const corrupt = Buffer.from(data);
+    corrupt[0] ^= 1;
+    fs.writeFileSync(path.join(store.directory, ref.slice(6)), corrupt);
+    const repaired = await importBackup(input);
+    assert.equal(repaired.state.files[key], ref);
+    assert.equal(payloadWrites, 1);
+    assert.deepEqual(store.read(ref), data);
+    const changed = store.write(randomBytes(data.length));
+    const restored = await importBackup({ ...input, existingFiles: { [key]: changed } });
+    assert.equal(restored.state.files[key], ref);
+    assert.equal(payloadWrites, 2);
+  } finally { mock.mock.restore(); }
+});

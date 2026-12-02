@@ -824,6 +824,9 @@ app
         // snapshots. Only prune at the next exclusive startup.
         deferCleanup: true,
         contentDirectory: diskFiles.directory,
+        // Read-only hints let a daily import verify and reuse unchanged
+        // large blobs without writing gigabytes of temporary duplicates.
+        existingFiles: state.files,
         filename: result.filePaths[0],
       });
       const missingSectionNames = {

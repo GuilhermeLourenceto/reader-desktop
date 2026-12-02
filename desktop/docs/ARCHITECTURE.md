@@ -77,6 +77,8 @@ A escrita ZIP usa encadeamento de streams com propagação de falhas para fechar
 
 O caminho ZIP em streaming aceita até um milhão de entradas somadas entre o ZIP principal e os arquivos internos, com limites de metadados ajustados ao teto de heap do worker. O teto do worker varia de 512 MiB a 4 GiB conforme a memória total/limite do ambiente (não é uma reserva). JSON pequeno usa cabeçalhos ZIP64 completos sem patches individuais; o diretório central é gravado em lotes. Na importação, blobs pequenos são verificados e reutilizados sem staging individual. Obras Android fora dos favoritos são preservadas quando têm downloads, histórico, progresso ou marcadores, e as baixadas ficam acessíveis no filtro Baixadas. Capas armazenadas são exportadas com caminho relativo ao armazenamento Android, mantendo os metadados Desktop originais. Antes de exportar/restaurar, a última posição de leitura pendente é consolidada.
 
+Para backups diários, arquivos pequenos usam escrita ZIP única depois da verificação de SHA-256. O índice local fornece apenas dicas de deduplicação de arquivos grandes: a entrada importada e o blob existente continuam verificados, e arquivos diferentes/corrompidos são extraídos normalmente. A operação não depende de IDs iguais entre Android e PC; sem uma dica correspondente, usa o fluxo padrão.
+
 ## Limitações conhecidas
 
 O estado React ainda mantém metadados da biblioteca em memória; `renderer.jsx` continua responsável por parte dos efeitos e pela composição do leitor. A modularização pode prosseguir em etapas pequenas, sem reescrita geral. Web Workers isolam a execução das extensões do renderer, mas não equivalem a processos com memória independente.

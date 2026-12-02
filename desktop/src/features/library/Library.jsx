@@ -423,7 +423,7 @@ export default function Library({
           </button>
           <button
             role="menuitem"
-            disabled={busy}
+            disabled={busy || !context.book.inLibrary}
             onClick={() => act('remove', [context.book.id])}
           >
             Remover da biblioteca
