@@ -90,9 +90,13 @@ function createAutoBackupManager({ dataDirectory, getState, contentDirectory, ex
   const statusPath = path.join(dataDirectory, 'automatic-backup-status.json');
   let busy = false;
   let paused = false;
-  let launchAttempted = false;
+  let launchRequested = false;
+  let launchCompleted = false;
 
   async function check({ launch = false } = {}) {
+    // A launch backup must be retried after a disconnected drive becomes
+    // available, even if the next check comes from the periodic timer.
+    if (launch) launchRequested = true;
     if (busy || paused) return false;
     const state = getState();
     if (!state || state.settings?.desktopOnboardingCompleted !== true) return false;
@@ -105,7 +109,7 @@ function createAutoBackupManager({ dataDirectory, getState, contentDirectory, ex
     let stats;
     try { stats = fs.statSync(folder); } catch { return false; }
     if (!stats.isDirectory()) return false;
-    if (frequency === 'launch' && (!launch || launchAttempted)) return false;
+    if (frequency === 'launch' && (!launchRequested || launchCompleted)) return false;
 
     const status = readStatus(statusPath);
     busy = true;
@@ -134,7 +138,10 @@ function createAutoBackupManager({ dataDirectory, getState, contentDirectory, ex
       if (lastExists && frequency !== 'launch' && Number.isFinite(status.at) &&
           instant >= status.at && instant - status.at < HOURS[frequency] * 60 * 60 * 1000) return false;
       const fingerprint = createHash('sha256').update(JSON.stringify(state)).digest('hex');
-      if (lastExists && fingerprint === status.fingerprint) return false;
+      if (lastExists && fingerprint === status.fingerprint) {
+        if (frequency === 'launch') launchCompleted = true;
+        return false;
+      }
 
       const name = availableName(folder, instant);
       filename = path.join(folder, name);
@@ -169,7 +176,7 @@ function createAutoBackupManager({ dataDirectory, getState, contentDirectory, ex
       }
       // Successful export only: remove the oldest app-created automatic ZIP.
       if (prune(next, folder)) writeStatus(statusPath, next);
-      if (frequency === 'launch') launchAttempted = true;
+      if (frequency === 'launch') launchCompleted = true;
       try { report({ level: 'info', code: 'BKP-AUTO-OK', operation: 'backup',
         message: 'Backup automático concluído.' }); } catch {}
       return true;

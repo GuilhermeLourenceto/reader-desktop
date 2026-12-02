@@ -8,7 +8,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const unzipper = require('unzipper');
-const { safePath, parseBackupEntries } = require('./backup.cjs');
+const { safePath, parseBackupEntries, desktopGenreOverrides, androidNovelRecord } = require('./backup.cjs');
 const { validateState, DiskFiles } = require('./storage.cjs');
 const { toAndroidPreferences } = require('./state/backupPreferences.cjs');
 const { chapterPercent } = require('./domain/novels.cjs');
@@ -284,6 +284,7 @@ async function exportBackupAttempt({ state, contentDirectory, filename, includeD
           pluginStorage: state.pluginStorage || {},
           progressUnit: state.progressUnit || 'percent',
           originalSettings: state.settings,
+          originalGenres: desktopGenreOverrides(state.novels),
         },
         desktopNovelCount: state.novels.length,
         desktopNovelOrder: state.novels.map(novel => novel.id),
@@ -297,7 +298,7 @@ async function exportBackupAttempt({ state, contentDirectory, filename, includeD
             desktopAssetsCached: false };
         });
         await addJson(zip, 'NovelAndChapters/' + novel.id + '.json',
-          { ...novel, chapters }, progress);
+          { ...androidNovelRecord(novel), chapters }, progress);
         if (++count > MAX_ENTRIES) throw new Error('Backup contém entradas demais');
       }
       await addJson(zip, BackupEntryName.CATEGORY, state.categories, progress);

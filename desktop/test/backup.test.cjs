@@ -493,3 +493,11 @@ test('metadata-only legacy export preserves locally downloaded cover without exp
   assert.equal(parsed.state.files['Novels/test/7/9/index.html'], undefined);
   assert.equal(parsed.state.novels[0].chapters[0].isDownloaded, false);
 });
+
+test('export projects genre arrays into Android text while preserving exact Desktop genres', () => {
+  const state = fixture();
+  state.novels[0].genres = ['Action', 'Slice of Life', 'A, B'];
+  const zip = new AdmZip(createBackup(state));
+  assert.equal(JSON.parse(zip.readAsText('NovelAndChapters/7.json')).genres, 'Action, Slice of Life, A, B');
+  assert.deepEqual(parseBackup(zip.toBuffer()).state.novels[0].genres, state.novels[0].genres);
+});

@@ -391,3 +391,23 @@ test('staged publication refuses to overwrite a concurrent chapter or image revi
   assert.equal(disk.read(state.files[image]).toString(), 'concurrent');
   tx.abort(key, token);
 });
+
+test('an inaccessible library is not an empty profile and does not restore a stale copy', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-unavailable-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'library.json');
+  fs.writeFileSync(file, JSON.stringify({ ...empty(), settings: { desktopFontSize: 25 } }));
+  fs.writeFileSync(file + '.bak', JSON.stringify({ ...empty(), settings: { desktopFontSize: 20 } }));
+  const original = fs.readFileSync;
+  for (const code of ['EACCES', 'EIO', 'ESTALE', 'ENODEV']) {
+    const mock = t.mock.method(fs, 'readFileSync', (name, ...args) => {
+      if (name === file) throw Object.assign(new Error(code), { code });
+      return original(name, ...args);
+    });
+    try {
+      assert.throws(() => readState(file, () => { throw Error('must not initialize'); }),
+        error => error.cause?.code === code);
+    } finally { mock.mock.restore(); }
+  }
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).settings.desktopFontSize, 25);
+});

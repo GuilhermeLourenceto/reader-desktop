@@ -318,11 +318,21 @@ function readState(filename, fallback) {
   const candidates = [filename, filename + '.bak', filename + '.tmp'];
   let failure;
   for (const candidate of candidates) {
-    if (!fs.existsSync(candidate)) continue;
+    let bytes;
     try {
-      const state = validateState(
-        JSON.parse(fs.readFileSync(candidate, 'utf8')),
+      bytes = fs.readFileSync(candidate, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      // An offline drive, permissions failure or I/O error is not a
+      // missing library. Never initialize an empty profile or replace
+      // its current index with a possibly stale recovery snapshot.
+      throw new Error(
+        'Não foi possível acessar a biblioteca. Os arquivos foram preservados.',
+        { cause: error },
       );
+    }
+    try {
+      const state = validateState(JSON.parse(bytes));
       if (candidate !== filename) {
         if (fs.existsSync(filename))
           fs.copyFileSync(filename, filename + `.corrupt-${Date.now()}`);

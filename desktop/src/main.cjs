@@ -245,8 +245,13 @@ app
         ...['before-restore.json', 'before-restore.json.bak', 'before-restore.json.tmp']
           .map(name => path.join(profile, name)),
       ]) {
-        if (fs.existsSync(filename))
-          recoveryFiles.push(validateState(JSON.parse(fs.readFileSync(filename, 'utf8'))).files);
+        let bytes;
+        try { bytes = fs.readFileSync(filename, 'utf8'); }
+        catch (error) {
+          if (error.code === 'ENOENT') continue;
+          throw error; // Unavailable recovery index: skip blob pruning.
+        }
+        recoveryFiles.push(validateState(JSON.parse(bytes)).files);
       }
       if (recoveryFiles.length) diskFiles.prune(state.files, ...recoveryFiles);
     } catch {

@@ -526,3 +526,16 @@ test('restore recalculates asset completeness only for chapters whose files chan
   planRestore(next, restore(next), x => x, (_name, value) => value, () => true, inspect);
   assert.deepEqual(inspected, []);
 });
+
+test('restore repairs missing source bundles and covers but retains working local content', () => {
+  const current = oldState();
+  const incoming = oldState();
+  incoming.files['Plugins/site/index.js'] = '@file:' + 'd'.repeat(64);
+  incoming.files['Covers/4'] = '@file:' + 'e'.repeat(64);
+  const repair = planRestore(current, restore(incoming), files => files,
+    (_name, value) => value, name => !name.startsWith('Plugins/') && !name.startsWith('Covers/'));
+  assert.equal(repair.next.files['Plugins/site/index.js'], incoming.files['Plugins/site/index.js']);
+  assert.equal(repair.next.files['Covers/4'], incoming.files['Covers/4']);
+  assert.equal(repair.next.files['Novels/site/4/10/index.html'], current.files['Novels/site/4/10/index.html']);
+  assert.deepEqual(planRestore(current, restore(incoming)).next.files, current.files);
+});

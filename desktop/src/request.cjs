@@ -156,6 +156,30 @@ function requestHTTP(
   });
 }
 
+// Electron's DNS lookup is not abortable. Stop waiting on it when the
+// caller cancels, or when the lookup itself stalls. Late results must
+// never open a connection or occupy a pool slot indefinitely.
+function waitForDns(task, signal, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let settled = false, timer;
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      if (error) reject(error);
+      else resolve(result);
+    };
+    const abort = () => finish(new Error('Conexão com a fonte cancelada.'));
+    if (signal.aborted) return abort();
+    signal.addEventListener('abort', abort, { once: true });
+    timer = setTimeout(() => finish(new Error('Não foi possível validar o DNS da fonte.')), timeoutMs);
+    Promise.resolve().then(() => {
+      if (!signal.aborted) return task();
+    }).then(value => finish(null, value), error => finish(error));
+  });
+}
+
 class RequestPool {
   constructor(net, concurrency = 8, queueLimit = 128, options = {}) {
     this.net = net;
@@ -227,9 +251,11 @@ class RequestPool {
           let url = entry.url;
           let init = entry.init;
           for (let hop = 0; hop <= 20; hop++) {
-            if (resolver) await validateNetworkDns(url, resolver, {
+            if (entry.controller.signal.aborted)
+              throw new Error('Conexão com a fonte cancelada.');
+            if (resolver) await waitForDns(() => validateNetworkDns(url, resolver, {
               allowPrivate: this.options.allowPrivate,
-            });
+            }), entry.controller.signal, this.options.dnsTimeoutMs ?? 38000);
             else if (this.options.requireDnsValidation)
               throw new Error('Não foi possível validar o DNS da fonte.');
             if (entry.controller.signal.aborted)

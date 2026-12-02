@@ -150,7 +150,9 @@ function planRestore(current, restored, importFiles = files => files,
   const candidates = [];
   for (const [name, value] of Object.entries(imported)) {
     if (restorePlugins && name.startsWith('Plugins/')) {
-      if (!Object.hasOwn(next.files, name)) next.files[name] = value;
+      if (!Object.hasOwn(next.files, name) ||
+          (next.files[name] !== value && !canKeepLocal(name, next.files[name])))
+        next.files[name] = value;
       continue;
     }
     if (!restoreLibrary) continue;
@@ -158,7 +160,9 @@ function planRestore(current, restored, importFiles = files => files,
       const oldId = Number(name.slice(7));
       if (sourceIds.has(oldId)) {
         const target = 'Covers/' + sourceIds.get(oldId);
-        if (!Object.hasOwn(next.files, target)) next.files[target] = value;
+        if (!Object.hasOwn(next.files, target) ||
+            (next.files[target] !== value && !canKeepLocal(target, next.files[target])))
+          next.files[target] = value;
       }
       continue;
     }

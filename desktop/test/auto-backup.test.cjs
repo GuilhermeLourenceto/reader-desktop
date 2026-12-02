@@ -313,3 +313,25 @@ test('not-due automatic backup does not serialize the library', async t => {
   assert.equal(await manager.check(), false);
   assert.equal(serializations, 0);
 });
+
+test('launch backup retries when an external folder becomes available later', async t => {
+  const f = fixture(t), manager = f.make();
+  const detached = path.join(f.root, 'detached');
+  fs.renameSync(f.folder, detached);
+  assert.equal(await manager.check({ launch: true }), false);
+  assert.equal(f.jobs.length, 0);
+  fs.renameSync(detached, f.folder);
+  assert.equal(await manager.check(), true);
+  assert.equal(await manager.check(), false);
+  assert.equal(f.jobs.length, 1);
+});
+
+test('launch backup retries a failed export during the same session', async t => {
+  const f = fixture(t), manager = f.make();
+  f.setFail(true);
+  assert.equal(await manager.check({ launch: true }), false);
+  f.setFail(false);
+  assert.equal(await manager.check(), true);
+  assert.equal(await manager.check(), false);
+  assert.equal(f.jobs.length, 2);
+});

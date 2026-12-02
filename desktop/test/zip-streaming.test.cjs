@@ -390,3 +390,16 @@ test('local export staging failure falls back to a seekable destination without 
     assert.deepEqual(fs.readdirSync(root).sort(), ['backup.zip', 'content']);
   } finally { mocked.mock.restore(); }
 });
+
+test('streaming export uses Android text genres and restores the original Desktop array', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-genres-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const contentDirectory = new DiskFiles(path.join(root, 'content')).directory;
+  const filename = path.join(root, 'genres.zip');
+  const state = { ...emptyState(), novels: [{ id: 1, pluginId: 'source', name: 'Book',
+    path: '/book', genres: ['Fantasy', 'Action'], chapters: [] }] };
+  await exportBackup({ state, contentDirectory, filename });
+  const zip = new AdmZip(filename);
+  assert.equal(JSON.parse(zip.readAsText('NovelAndChapters/1.json')).genres, 'Fantasy, Action');
+  assert.deepEqual((await importBackup({ filename, contentDirectory })).state.novels[0].genres, state.novels[0].genres);
+});

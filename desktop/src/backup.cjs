@@ -189,8 +189,13 @@ function parseBackupEntries(
       // browsing/cache entries that were never added to the library. Keep
       // Reader Desktop archives lossless, but restore only Android books
       // whose inLibrary flag is not explicitly false.
-      if (version.desktopState !== undefined || novel.inLibrary !== false)
-        state.novels.push(novel);
+      if (version.desktopState !== undefined || novel.inLibrary !== false) {
+        const originals = version.desktopState?.originalGenres;
+        const genres = originals && Object.hasOwn(originals, String(novel.id))
+          ? originals[novel.id] : undefined;
+        state.novels.push(Array.isArray(genres) && genres.every(value => typeof value === 'string')
+          ? { ...novel, genres } : novel);
+      }
     }
     // AdmZip lists NovelAndChapters/*.json by ZIP filename, so without an
     // explicit order a large library can silently reorder after restoration.
@@ -289,6 +294,18 @@ function parseBackupEntries(
   return { state, sections, missingSections,
     isDesktopBackup: version.desktopState !== undefined };
 }
+// LNReader Android stores genres in a TEXT column. Some Desktop plugins
+// return an array instead. Export a native string and retain the exact
+// original array as optional Desktop metadata for a lossless round trip.
+function desktopGenreOverrides(novels) {
+  return Object.fromEntries(novels.filter(novel => Array.isArray(novel.genres))
+    .map(novel => [novel.id, novel.genres]));
+}
+function androidNovelRecord(novel) {
+  return Array.isArray(novel.genres)
+    ? { ...novel, genres: novel.genres.join(', ') }
+    : novel;
+}
 function createBackup(state, { downloadedFiles = true } = {}) {
   const bytes = value =>
     Buffer.isBuffer(value) ? value : Buffer.from(value, 'base64');
@@ -333,6 +350,7 @@ function createBackup(state, { downloadedFiles = true } = {}) {
       pluginStorage: state.pluginStorage || {},
       progressUnit: state.progressUnit || 'percent',
       originalSettings: state.settings,
+      originalGenres: desktopGenreOverrides(state.novels),
     },
     desktopNovelCount: state.novels.length,
     // Backwards-compatible, optional metadata. Preserve exactly the user's
@@ -342,7 +360,7 @@ function createBackup(state, { downloadedFiles = true } = {}) {
   zip.addFile(`${BackupEntryName.NOVEL_AND_CHAPTERS}/`, Buffer.alloc(0));
   for (const novel of state.novels)
     addJSON(`${BackupEntryName.NOVEL_AND_CHAPTERS}/${novel.id}.json`, {
-      ...novel,
+      ...androidNovelRecord(novel),
       chapters: novel.chapters.map(chapter => {
         const saved = chapter.desktopProgressUnit
           ? { ...chapter, progress: chapterPercent(chapter), desktopProgressUnit: 'percent' }
@@ -382,4 +400,5 @@ function createBackup(state, { downloadedFiles = true } = {}) {
     throw new Error('O arquivo ZIP excede o limite de 512 MB.');
   return result;
 }
-module.exports = { safePath, emptyState, parseBackup, parseBackupEntries, createBackup };
+module.exports = { safePath, emptyState, parseBackup, parseBackupEntries, createBackup,
+  desktopGenreOverrides, androidNovelRecord };

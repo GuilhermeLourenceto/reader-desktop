@@ -266,3 +266,43 @@ test('DNS guard rejects a private address from the same source session', async (
   );
   assert.equal(requests.length, 0, 'connection must not be opened');
 });
+
+test('cancelling a pending DNS lookup releases the pool and ignores late results', async () => {
+  const { net, requests, respond } = fixture();
+  let late;
+  const pool = new RequestPool(net, 1, 8, {
+    dnsResolver: host => host === 'slow.example.org'
+      ? new Promise(resolve => { late = resolve; })
+      : Promise.resolve({ resolvedAddresses: ['93.184.215.14'] }),
+  });
+  const stalled = pool.run('https://slow.example.org', { requestId: 'slow' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof late, 'function');
+  const next = pool.run('https://fast.example.org', { requestId: 'fast' });
+  pool.cancel('slow');
+  await assert.rejects(stalled, /cancelada/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  late({ resolvedAddresses: ['93.184.215.14'] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  respond(0);
+  await next;
+});
+
+test('a stalled DNS lookup times out rather than blocking healthy sources', async () => {
+  const { net, requests, respond } = fixture();
+  const pool = new RequestPool(net, 1, 8, {
+    dnsTimeoutMs: 10,
+    dnsResolver: host => host === 'slow.example.org'
+      ? new Promise(() => {})
+      : Promise.resolve({ resolvedAddresses: ['93.184.215.14'] }),
+  });
+  const stalled = pool.run('https://slow.example.org');
+  const next = pool.run('https://fast.example.org');
+  await assert.rejects(stalled, /DNS/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  respond(0);
+  await next;
+});
