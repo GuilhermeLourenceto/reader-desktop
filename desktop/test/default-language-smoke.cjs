@@ -1,13 +1,25 @@
 // Fresh installation test: use an empty disposable profile, never a real
 // user library. Verify English initially, preservation of a user's explicit
 // Portuguese choice, and English after a deliberate settings reset.
-const { app } = require('electron');
+const { app, dialog } = require('electron');
+const AdmZip = require('adm-zip');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lnreader-english-default-'));
 app.setPath('userData', directory);
+let importFile;
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [importFile] });
+dialog.showMessageBox = async () => ({ response: 1 });
+function androidSettingsBackup(locale, extra = {}) {
+  const zip = new AdmZip();
+  zip.addFile('Version.json', Buffer.from(JSON.stringify({ formatVersion: 2,
+    sections: { library: false, settings: true, plugins: false, downloadedFiles: false } })));
+  zip.addFile('Setting.json', Buffer.from(JSON.stringify({ APP_LOCALE: locale, ...extra })));
+  importFile = path.join(directory, 'android-settings.zip');
+  zip.writeZip(importFile);
+}
 app.commandLine.appendSwitch('disable-gpu');
 const deadline = setTimeout(() => {
   console.error('Default English smoke test timed out');
@@ -93,10 +105,25 @@ app.on('browser-window-created', (_event, win) => {
       await wait("window.desktop.load({metadataOnly:true}).then(state=>state.settings.desktopTheme==='oled')");
       await reload();
       await wait("document.documentElement.dataset.appTheme==='oled' && document.documentElement.lang==='pt-BR' && !document.querySelector('.busy')");
+      // Import through the renderer, IPC, streaming worker and durable state.
+      // Supported English must apply immediately; unsupported Arabic must
+      // preserve English on PC while retaining the native Android setting.
+      androidSettingsBackup('en');
       await click('Mais');
-      await click('Configurações');
+      await click('Backups');
+      await click('Restaurar backup');
+      await wait("document.documentElement.lang==='en' && !document.querySelector('.busy')");
+      await wait("window.desktop.load({metadataOnly:true}).then(s=>s.settings.desktopInterfaceLanguage==='en' && s.settings.APP_LOCALE==='en' && s.settings.desktopTheme==='oled')");
+      androidSettingsBackup('ar', { CHAPTER_READER_SETTINGS: '{"fontFamily":"lora"}' });
+      await click('More');
+      await click('Backups');
+      await click('Restore backup');
+      await wait("window.desktop.load({metadataOnly:true}).then(s=>s.settings.APP_LOCALE==='ar' && s.settings.desktopInterfaceLanguage==='en' && s.settings.desktopTheme==='oled')");
+      await wait("!document.querySelector('.busy') && document.documentElement.lang==='en'");
+      await click('More');
+      await click('Settings');
       await js('void(window.confirm = () => true)');
-      await click('Restaurar configurações padrão');
+      await click('Restore default settings');
       await wait("document.documentElement.lang==='en' && document.documentElement.dataset.appTheme==='dark'");
       await wait("window.desktop.load({metadataOnly:true}).then(state=>state.settings.desktopInterfaceLanguage==='en' && state.settings.desktopTheme==='dark')");
       await reload();

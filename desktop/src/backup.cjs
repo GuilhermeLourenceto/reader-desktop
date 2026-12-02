@@ -185,35 +185,27 @@ function parseBackupEntries(
         throw new Error('Novel inválida no backup');
       safePath(novel.pluginId);
       ids.add(novel.id);
-      // Android backs up its entire Novel table. A non-favorite can
-      // still be personal data (offline download, bookmark or history).
-      // Skip only unmarked browsing cache, never an explicit acquisition.
-      const hasPersonalData = novel.isLocal === true ||
-        novel.chapters.some(chapter => chapter && (
-          chapter.isDownloaded === true || chapter.isDownloaded === 1 ||
-          chapter.bookmark === true || chapter.bookmark === 1 ||
-          Boolean(chapter.readTime) || Number(chapter.progress) > 0 ||
-          Number(chapter.timeSpent) > 0 || chapter.unread === false));
-      if (version.desktopState !== undefined || novel.inLibrary !== false || hasPersonalData) {
-        const originals = version.desktopState?.originalGenres;
-        const genres = originals && Object.hasOwn(originals, String(novel.id))
-          ? originals[novel.id] : undefined;
-        let retained = Array.isArray(genres) && genres.every(value => typeof value === 'string')
-          ? { ...novel, genres } : novel;
-        const covers = version.desktopState?.originalCovers;
-        const cover = covers && Object.hasOwn(covers, String(novel.id)) ? covers[novel.id] : undefined;
-        if (cover && (cover.present === false ||
-          (cover.present === true && (cover.value === null || typeof cover.value === 'string')))) {
-          retained = { ...retained };
-          if (cover.present) retained.cover = cover.value;
-          else delete retained.cover;
-        }
-        // Pins are optional Desktop manifest metadata, not Android DB fields.
-        const pins = version.desktopState?.pinnedNovels;
-        if (pins && Object.hasOwn(pins, String(novel.id)) && typeof pins[novel.id] === 'boolean')
-          retained = { ...retained, desktopPinned: pins[novel.id] };
-        state.novels.push(retained);
+      // Match LNReader's complete Novel table. Non-favorites can contain
+      // offline files even when an older database has stale chapter flags.
+      // Keep the records without changing their favorite status.
+      const originals = version.desktopState?.originalGenres;
+      const genres = originals && Object.hasOwn(originals, String(novel.id))
+        ? originals[novel.id] : undefined;
+      let retained = Array.isArray(genres) && genres.every(value => typeof value === 'string')
+        ? { ...novel, genres } : novel;
+      const covers = version.desktopState?.originalCovers;
+      const cover = covers && Object.hasOwn(covers, String(novel.id)) ? covers[novel.id] : undefined;
+      if (cover && (cover.present === false ||
+        (cover.present === true && (cover.value === null || typeof cover.value === 'string')))) {
+        retained = { ...retained };
+        if (cover.present) retained.cover = cover.value;
+        else delete retained.cover;
       }
+      // Pins are optional Desktop manifest metadata, not Android DB fields.
+      const pins = version.desktopState?.pinnedNovels;
+      if (pins && Object.hasOwn(pins, String(novel.id)) && typeof pins[novel.id] === 'boolean')
+        retained = { ...retained, desktopPinned: pins[novel.id] };
+      state.novels.push(retained);
     }
     // AdmZip lists NovelAndChapters/*.json by ZIP filename, so without an
     // explicit order a large library can silently reorder after restoration.
@@ -271,6 +263,7 @@ function parseBackupEntries(
       throw new Error('Registro de plugins inválido');
     delete state.settings[INSTALLED_PLUGINS_KEY];
   }
+  // Match offline assets to known novel IDs, including non-favorites.
   const androidLibrary = version.desktopState === undefined && sections.library;
   const libraryNovelKeys = new Set(state.novels.map(n =>
     n.pluginId + '/' + n.id));

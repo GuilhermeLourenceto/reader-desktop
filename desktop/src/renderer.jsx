@@ -682,8 +682,11 @@ function App() {
       setNotice(translateMessage('Backup restaurado.'));
       return;
     }
+    // The main process has already durably committed this exact state.
+    // Do not schedule another full library write just to display it.
     hydrate(restored);
-    update(restored);
+    current.current = restored;
+    setState(restored);
     const missing = await reloadInstalledPlugins();
     setView('library');
     setNovelId(null);
@@ -695,12 +698,8 @@ function App() {
           )
         : 'Backup restaurado.',
     );
-    // Keep metadata even when a source bundle is missing, so it can be reinstalled.
-    localStorage.setItem(
-      INSTALLED_PLUGINS_KEY,
-      JSON.stringify(restored.plugins),
-    );
-    await persistNow();
+    // Hydration keeps the complete registry, and the bundle check is
+    // read-only. The committed backup needs no second save of its metadata.
   };
   if (!state)
     return (

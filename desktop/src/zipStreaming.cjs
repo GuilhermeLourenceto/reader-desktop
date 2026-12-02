@@ -42,7 +42,27 @@ function filesystemInfo(filename) {
 function isRemoteVolume(filename) {
   if (process.platform === 'win32' && filename.startsWith('\\\\')) return true;
   const info = filesystemInfo(filename);
-  return !!info && REMOTE_FS.has(Number(info.type) >>> 0);
+  if (info && REMOTE_FS.has(Number(info.type) >>> 0)) return true;
+  if (process.platform !== 'linux') return false;
+  // Some mounts return a generic filesystem magic or cannot report statfs.
+  // Resolve the longest mountpoint from the kernel mount table. This covers
+  // rclone/SSHFS and network mounts behind directory aliases or bind paths.
+  try {
+    const absolute = fs.realpathSync(filename);
+    let best = '', kind = '';
+    for (const line of fs.readFileSync('/proc/self/mountinfo', 'utf8').split('\n')) {
+      const [before, after] = line.split(' - ');
+      if (!after) continue;
+      const mount = before.split(' ')[4]?.replace(/\\([0-7]{3})/g,
+        (_match, digits) => String.fromCharCode(parseInt(digits, 8)));
+      if (!mount || mount.length < best.length) continue;
+      if (absolute === mount || absolute.startsWith(mount === '/' ? '/' : mount + '/')) {
+        best = mount;
+        kind = after.split(' ')[0];
+      }
+    }
+    return /^(?:fuse(?:\.|$)|fuseblk$|nfs4?$|cifs$|smb3?$|9p$|ceph$|davfs2?$)/.test(kind);
+  } catch { return false; }
 }
 
 function freeBytes(filename) {
@@ -643,8 +663,8 @@ async function importBackup({
     const restored = parseBackupEntries(metadataEntries, {
       streamedArchives: true, preparsedNovels,
     });
-    // Do not copy offline chapters or covers for Android database entries
-    // explicitly marked as not belonging to the library.
+    // Keep every Android novel's offline assets, even when it is not a
+    // favorite; only orphaned files without any novel record are skipped.
     const androidLibrary = !restored.isDesktopBackup && sections.library;
     const libraryNovelKeys = new Set(restored.state.novels.map(novel =>
       novel.pluginId + '/' + novel.id));

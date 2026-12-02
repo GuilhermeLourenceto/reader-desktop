@@ -216,6 +216,11 @@ jobs:
       - run: npm ci
       - run: npm run setup
       - run: npm run build
+      # Regression contract: verify whole workflows, not just a changed button.
+      # Android ZIP round trips, absent/unsupported settings, offline content
+      # without installed sources, mounted storage and huge libraries are
+      # supported use cases. Keep source comments and regression tests current;
+      # do not replace executable checks with separate explanatory documents.
       - name: Test 30 user journeys including UI, network and backup extremes
         run: npm run test:journeys
         timeout-minutes: 24

@@ -562,3 +562,11 @@ test('repeated Android imports carry new language back to mobile without resetti
   assert.equal(again.settings.APP_LOCALE, 'ar');
   assert.equal(again.novels[0].desktopPinned, true);
 });
+
+test('legacy integer download flags retain real offline data', () => {
+  const current = oldState();
+  const incoming = structuredClone(current);
+  incoming.novels[0].chapters[0].isDownloaded = 1;
+  current.novels[0].chapters[0].isDownloaded = 0;
+  assert.equal(planRestore(current, restore(incoming)).next.novels[0].chapters[0].isDownloaded, true);
+});

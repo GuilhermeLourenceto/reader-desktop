@@ -137,7 +137,7 @@ test('unselected malformed Android metadata is ignored while valid preferences i
 });
 
 
-test('staged Android archive imports only books marked inLibrary and skips their offline blobs', async t => {
+test('staged Android archive preserves non-favorites, covers and offline bytes', async t => {
   const offline = new AdmZip();
   offline.addFile('site/1/10/index.html', Buffer.from('book in library'));
   offline.addFile('site/2/20/index.html', Buffer.from('browser cache, not in library'));
@@ -163,17 +163,18 @@ test('staged Android archive imports only books marked inLibrary and skips their
   const originalZip = fs.readFileSync(input.filename);
   const { parseBackup } = require('../dist/backup.cjs');
   const parsed = parseBackup(originalZip);
-  assert.equal(parsed.state.novels.length, 1);
-  assert.equal(Object.keys(parsed.state.files).length, 2);
+  assert.equal(parsed.state.novels.length, 2);
+  assert.equal(Object.keys(parsed.state.files).length, 4);
   const restored = await importBackup({ ...input, forceLocalStage: true });
-  assert.equal(restored.state.novels.length, 1);
+  assert.equal(restored.state.novels.length, 2);
   assert.equal(restored.state.novels[0].name, 'In library');
-  assert.equal(Object.keys(restored.state.files).length, 2);
+  assert.equal(restored.state.novels[1].inLibrary, false);
+  assert.equal(Object.keys(restored.state.files).length, 4);
   assert.match(restored.state.files['Novels/site/1/10/index.html'], /^@file:/);
   assert.match(restored.state.files['Covers/1'], /^@file:/);
-  assert.equal(restored.state.files['Novels/site/2/20/index.html'], undefined);
-  assert.equal(restored.state.files['Covers/2'], undefined);
-  assert.equal(planRestore(currentState(), restored).next.novels.length, 2);
+  assert.match(restored.state.files['Novels/site/2/20/index.html'], /^@file:/);
+  assert.match(restored.state.files['Covers/2'], /^@file:/);
+  assert.equal(planRestore(currentState(), restored).next.novels.length, 3);
   assert.equal(fs.readdirSync(input.contentDirectory).some(
     name => name.startsWith('.reader-import-')), false,
     'local staging and extracted temporary ZIPs must always be cleaned up');
@@ -214,7 +215,7 @@ test('Desktop metadata may retain a non-library record for compatibility', async
   assert.equal(restored.state.novels[0].inLibrary, false);
 });
 
-test('Android non-favorites with personal data survive restore but pure previews are skipped', async t => {
+test('Android non-favorites, previews, history and explicit downloads survive restore', async t => {
   const offline = new AdmZip();
   offline.addFile('gone/1/10/index.html', Buffer.from('<p>Saved forever</p>'));
   const input = fixture(t, {
@@ -230,9 +231,9 @@ test('Android non-favorites with personal data survive restore but pure previews
   });
   const { parseBackup } = require('../dist/backup.cjs');
   const parsed = parseBackup(fs.readFileSync(input.filename));
-  assert.deepEqual(parsed.state.novels.map(n => n.id), [1, 3]);
+  assert.deepEqual(parsed.state.novels.map(n => n.id), [1, 2, 3]);
   const restored = await importBackup(input);
-  assert.deepEqual(restored.state.novels.map(n => n.id), [1, 3]);
+  assert.deepEqual(restored.state.novels.map(n => n.id), [1, 2, 3]);
   assert.equal(restored.state.novels[0].inLibrary, false);
   const { next } = planRestore(currentState(), restored);
   const archived = next.novels.find(n => n.path === '/archived');

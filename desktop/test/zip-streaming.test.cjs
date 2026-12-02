@@ -523,3 +523,28 @@ test('streaming pin metadata round trip does not add a field to the Android reco
   assert.equal(Object.hasOwn(JSON.parse(new AdmZip(filename).readAsText('NovelAndChapters/2.json')), 'desktopPinned'), false);
   assert.deepEqual((await importBackup({ filename, contentDirectory: store.directory })).state.novels, state.novels);
 });
+
+test('remote input with unknown free capacity attempts a sequential local copy', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-remote-capacity-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new DiskFiles(path.join(root, 'content'));
+  const filename = path.join(root, 'backup.zip');
+  await exportBackup({ state: emptyState(), filename, contentDirectory: store.directory });
+  const original = fs.statfsSync;
+  const capacity = t.mock.method(fs, 'statfsSync', (name, ...args) => {
+    if (name === filename) return { type: 0x65735546n, bsize: 4096n, bavail: 0n };
+    if (String(name).includes('.reader-import-')) throw Object.assign(Error('unsupported'), { code: 'ENOSYS' });
+    return original(name, ...args);
+  });
+  const originalWrite = fs.createWriteStream;
+  let sequentialCopies = 0;
+  const writes = t.mock.method(fs, 'createWriteStream', (name, ...args) => {
+    if (path.basename(name) === 'source.zip') sequentialCopies++;
+    return originalWrite(name, ...args);
+  });
+  try {
+    await importBackup({ filename, contentDirectory: store.directory });
+    assert.equal(sequentialCopies, 1);
+    assert.equal(fs.readdirSync(store.directory).length, 0);
+  } finally { writes.mock.restore(); capacity.mock.restore(); }
+});

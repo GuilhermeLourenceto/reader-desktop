@@ -81,7 +81,7 @@ function planRestore(current, restored, importFiles = files => files,
         const merged = { ...old, ...chapter, id: chapterId };
         if (old) {
           const key = `Novels/${novel.pluginId}/${id}/${chapterId}/index.html`;
-          if (old.isDownloaded === true || Object.hasOwn(current.files, key))
+          if (old.isDownloaded === true || old.isDownloaded === 1 || Object.hasOwn(current.files, key))
             localChapters.set(key, old);
         }
         if (old?.novelId != null || chapter.novelId != null) merged.novelId = id;
@@ -254,8 +254,10 @@ function planRestore(current, restored, importFiles = files => files,
           chapter.id + '/index.html';
         const present = Object.hasOwn(next.files, key);
         const local = localChapters.get(key);
+        // Legacy SQLite backups can encode booleans as integers.
         const downloaded = present && (chapter.isDownloaded === true ||
-          local?.isDownloaded === true);
+          chapter.isDownloaded === 1 || local?.isDownloaded === true ||
+          local?.isDownloaded === 1);
         const result = { ...chapter, isDownloaded: downloaded };
         // Completeness belongs to the HTML actually retained, not the
         // metadata of another revision. Preserve the legacy absent flag.
