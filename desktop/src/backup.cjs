@@ -278,7 +278,7 @@ function parseBackupEntries(
           includeAndroidFile(name.slice('Novels/'.length))),
     );
   }
-  if (!streamedArchives)
+  if (!streamedArchives && sections.library)
     for (const [name, data] of entries) {
       if (name.startsWith(`${BackupEntryName.COVERS}/`) &&
           (!androidLibrary ||
@@ -300,7 +300,16 @@ function createBackup(state, { downloadedFiles = true } = {}) {
   let entryCount = state.novels.length + 8;
   for (const [name, value] of Object.entries(files)) {
     safePath(name);
-    if (!downloadedFiles && name.startsWith('Novels/')) continue;
+    if (!downloadedFiles && name.startsWith('Novels/')) {
+      const match = /^Novels\/[^/]+\/(\d+)\/cover\.png$/.exec(name);
+      if (!match || Object.hasOwn(files, 'Covers/' + match[1])) continue;
+      size += Buffer.isBuffer(value) ? value.length : Buffer.byteLength(value, 'base64');
+      entryCount++;
+      if (size > MAX_BYTES || entryCount > 100000)
+        throw new Error('O backup excede o limite de 512 MB ou 100000 entradas.');
+      groups.covers.push(['Covers/' + match[1], value]);
+      continue;
+    }
     size += Buffer.isBuffer(value)
       ? value.length
       : Buffer.byteLength(value, 'base64');

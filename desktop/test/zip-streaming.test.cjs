@@ -371,3 +371,22 @@ test('wrapped Android settings-only ZIP with unrelated files remains importable'
   assert.equal(restored.state.settings.APP_LOCALE, 'pt-BR');
   assert.deepEqual(restored.state.files, {});
 });
+
+test('local export staging failure falls back to a seekable destination without deleting the previous backup', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-sequential-fallback-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const contentDirectory = new DiskFiles(path.join(root, 'content')).directory;
+  const filename = path.join(root, 'backup.zip');
+  fs.writeFileSync(filename, 'old backup');
+  const original = fs.promises.mkdtemp.bind(fs.promises);
+  const mocked = t.mock.method(fs.promises, 'mkdtemp', async (prefix, ...args) => {
+    if (prefix === path.join(os.tmpdir(), '.reader-backup-'))
+      throw Object.assign(new Error('Temporary volume is full'), { code: 'ENOSPC' });
+    return original(prefix, ...args);
+  });
+  try {
+    await exportBackup({ state: emptyState(), contentDirectory, filename, forceSequentialDestination: true });
+    assert.deepEqual((await importBackup({ filename, contentDirectory })).state.novels, []);
+    assert.deepEqual(fs.readdirSync(root).sort(), ['backup.zip', 'content']);
+  } finally { mocked.mock.restore(); }
+});

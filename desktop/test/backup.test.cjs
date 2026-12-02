@@ -469,3 +469,27 @@ test('malformed legacy manifest falls back only when a legacy archive is present
   legacy.deleteFile('download.zip');
   assert.throws(() => parseBackup(legacy.toBuffer()), /Backup sem/);
 });
+
+test('valid v2 Plugins.json takes precedence over obsolete malformed legacy registry', () => {
+  const zip = new AdmZip(createBackup(fixture()));
+  const settings = JSON.parse(zip.readAsText('Setting.json'));
+  settings.INSTALL_PLUGINS = '{malformed';
+  zip.updateFile('Setting.json', Buffer.from(JSON.stringify(settings)));
+  // Android archives do not carry Desktop's authoritative original settings.
+  const manifest = JSON.parse(zip.readAsText('Version.json'));
+  delete manifest.desktopState;
+  delete manifest.desktopNovelCount;
+  delete manifest.desktopNovelOrder;
+  zip.updateFile('Version.json', Buffer.from(JSON.stringify(manifest)));
+  assert.deepEqual(parseBackup(zip.toBuffer()).state.plugins, fixture().plugins);
+});
+
+test('metadata-only legacy export preserves locally downloaded cover without exporting chapter files', () => {
+  const state = fixture();
+  state.files['Novels/test/7/cover.png'] = state.files['Covers/7'];
+  delete state.files['Covers/7'];
+  const parsed = parseBackup(createBackup(state, { downloadedFiles: false }));
+  assert.equal(parsed.state.files['Covers/7'], state.files['Novels/test/7/cover.png']);
+  assert.equal(parsed.state.files['Novels/test/7/9/index.html'], undefined);
+  assert.equal(parsed.state.novels[0].chapters[0].isDownloaded, false);
+});

@@ -39,7 +39,7 @@ function isRemoteVolume(filename) {
 
 function freeBytes(filename) {
   const info = filesystemInfo(filename);
-  if (!info || info.bsize <= 0 || info.bavail < 0) return null;
+  if (!info || info.bsize == null || info.bavail == null || info.bsize <= 0 || info.bavail < 0) return null;
   return BigInt(info.bsize) * BigInt(info.bavail);
 }
 
@@ -213,7 +213,21 @@ async function addJson(zip, name, data, progress) {
   await zip.add(name, () => Readable.from([bytes]), true, undefined, progress);
 }
 
-async function exportBackup({ state, contentDirectory, filename, includeDownloads = true, progress = () => {}, forceSequentialDestination = false }) {
+const canRetryWithoutStaging = error => ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error?.code);
+
+async function exportBackup(options) {
+  const sequential = options.forceSequentialDestination || isRemoteVolume(path.dirname(options.filename));
+  try {
+    return await exportBackupAttempt(options, sequential);
+  } catch (error) {
+    if (!sequential || !error.localStagingFailed) throw error;
+    // A seekable remote volume (for example rclone with VFS caching) can
+    // still work directly when the local temporary volume is unavailable.
+    return exportBackupAttempt(options, false);
+  }
+}
+
+async function exportBackupAttempt({ state, contentDirectory, filename, includeDownloads = true, progress = () => {} }, sequential) {
   const workspace = await fs.promises.mkdtemp(
     path.join(path.dirname(filename), '.reader-backup-'),
   );
@@ -221,6 +235,7 @@ async function exportBackup({ state, contentDirectory, filename, includeDownload
   // Keep it on the destination filesystem for the final atomic rename.
   const temp = path.join(workspace, 'export.zip.tmp');
   let staging = workspace;
+  let copyingToDestination = false;
   const files = { directory: contentDirectory };
   // Account for the manifest, settings, categories, registry and nested
   // archives too, so the export cannot exceed its own import entry budget.
@@ -249,7 +264,7 @@ async function exportBackup({ state, contentDirectory, filename, includeDownload
   try {
     // FUSE/remote volumes may not support patching ZIP local headers. Build
     // on a seekable temporary volume and publish with a sequential copy.
-    if (forceSequentialDestination || isRemoteVolume(path.dirname(filename)))
+    if (sequential)
       staging = await fs.promises.mkdtemp(path.join(os.tmpdir(), '.reader-backup-'));
     const stagedZip = path.join(staging, 'export.zip.tmp');
     // Validate every name, including files not selected for the archive.
@@ -312,6 +327,7 @@ async function exportBackup({ state, contentDirectory, filename, includeDownload
       throw error;
     }
     if (staging !== workspace) {
+      copyingToDestination = true;
       await pipeline(fs.createReadStream(stagedZip), new Transform({
         transform(chunk, _encoding, callback) { progress(chunk.length); callback(null, chunk); },
       }), fs.createWriteStream(temp, { flags: 'wx' }));
@@ -320,6 +336,10 @@ async function exportBackup({ state, contentDirectory, filename, includeDownload
     }
     await fs.promises.rename(temp, filename);
     return { missingCount: 0 };
+  } catch (error) {
+    if (sequential && !copyingToDestination && canRetryWithoutStaging(error))
+      error.localStagingFailed = true;
+    throw error;
   } finally {
     try {
       if (staging !== workspace) await fs.promises.rm(staging, { recursive: true, force: true });
@@ -399,7 +419,8 @@ async function localizeRemoteArchive(filename, workspace, progress, forceLocalSt
   const available = freeBytes(workspace);
   // Staging is an optimization, never a prerequisite for a valid archive.
   if ((available === null && !forceLocalStage) ||
-      (available !== null && BigInt(size) > available)) return filename;
+      // Leave room for extraction when making the optional extra copy.
+      (available !== null && BigInt(size) + BigInt(Math.min(size, 128 * 1024 * 1024)) > available)) return filename;
   const staged = path.join(workspace, 'source.zip');
   try {
     await pipeline(
@@ -414,7 +435,7 @@ async function localizeRemoteArchive(filename, workspace, progress, forceLocalSt
     );
   } catch (error) {
     await fs.promises.rm(staged, { force: true });
-    if (['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code)) return filename;
+    if (canRetryWithoutStaging(error)) return filename;
     throw error;
   }
   if ((await fs.promises.stat(staged)).size !== size)
