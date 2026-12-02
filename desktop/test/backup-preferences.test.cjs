@@ -248,3 +248,23 @@ test('successive Android backups update native language and preserve unsupported
   assert.equal(unsupported.desktopInterfaceLanguage, 'en');
   assert.equal(toAndroidPreferences(unsupported).APP_LOCALE, 'ar');
 });
+
+test('partial Android preferences use native companion fields without reapplying untouched settings', () => {
+  const previous = {
+    THEME_MODE: 'dark', AMOLED_BLACK: true, CUSTOM_ACCENT_COLOR: '#123456',
+    CHAPTER_READER_SETTINGS: '{"theme":"#292832","textColor":"#CCCCCC"}',
+  };
+  assert.deepEqual(fromAndroidPreferences({ THEME_MODE: 'dark' }, previous),
+    { desktopTheme: 'oled' });
+  assert.deepEqual(fromAndroidPreferences({ AMOLED_BLACK: false }, previous),
+    { desktopTheme: 'dark' });
+  assert.deepEqual(fromAndroidPreferences({ APP_THEME_ID: 104 }, previous), {});
+  assert.deepEqual(fromAndroidPreferences({ APP_THEME_ID: 104, CUSTOM_ACCENT_COLOR: null }, previous),
+    { desktopPalette: 'lavender' });
+  assert.deepEqual(fromAndroidPreferences({ CHAPTER_READER_SETTINGS: '{"textColor":"#cccccc"}' }, previous),
+    { desktopReaderTheme: 'original-dark' });
+  assert.deepEqual(fromAndroidPreferences({ CHAPTER_READER_SETTINGS: '{"fontFamily":"lora"}' }, previous), {});
+  assert.deepEqual(fromAndroidPreferences({ APP_LOCALE: 'en' }, previous),
+    { desktopInterfaceLanguage: 'en' });
+  assert.deepEqual(fromAndroidPreferences({ THEME_MODE: 'dark', AMOLED_BLACK: 'invalid' }, previous), {});
+});

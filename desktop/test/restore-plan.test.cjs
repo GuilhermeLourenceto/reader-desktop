@@ -570,3 +570,16 @@ test('legacy integer download flags retain real offline data', () => {
   current.novels[0].chapters[0].isDownloaded = 0;
   assert.equal(planRestore(current, restore(incoming)).next.novels[0].chapters[0].isDownloaded, true);
 });
+
+test('partial Android appearance import retains the native AMOLED companion and local palette', () => {
+  const current = oldState();
+  current.settings = { ...current.settings, THEME_MODE: 'dark', AMOLED_BLACK: true,
+    CUSTOM_ACCENT_COLOR: '#123456', desktopTheme: 'oled', desktopPalette: 'teal' };
+  const incoming = structuredClone(current);
+  incoming.settings = { THEME_MODE: 'dark', APP_THEME_ID: 104 };
+  const result = planRestore(current, restore(incoming)).next;
+  assert.equal(result.settings.desktopTheme, 'oled');
+  assert.equal(result.settings.desktopPalette, 'teal');
+  assert.equal(result.settings.APP_THEME_ID, 104);
+  assert.equal(result.settings.AMOLED_BLACK, true);
+});

@@ -146,7 +146,7 @@ function planRestore(current, restored, importFiles = files => files,
     // Apply only exact Android equivalents. Unavailable or unknown values
     // must never reset local Desktop choices such as auto-hide controls.
     if (!restored.isDesktopBackup)
-      Object.assign(settings, fromAndroidPreferences(backup.settings));
+      Object.assign(settings, fromAndroidPreferences(backup.settings, current.settings));
     // Onboarding completion belongs to this installation, not the archive.
     next.settings = preserveDesktopPreferences(current.settings, settings);
   }

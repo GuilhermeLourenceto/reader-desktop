@@ -96,17 +96,21 @@ function mergeAndroidPreferences(previous, incoming) {
   return result;
 }
 
-function fromAndroidPreferences(android) {
+function fromAndroidPreferences(android, previous = {}) {
   if (!isObject(android)) return {};
   const result = {};
   // Empty locale means "follow Android device", not English or pt-BR.
   if (supportedLocales.has(android.APP_LOCALE))
     result.desktopInterfaceLanguage = android.APP_LOCALE;
 
-  const mode = android.THEME_MODE;
-  const amoled = android.AMOLED_BLACK;
+  // Compound preferences may arrive in partial backups. Use the saved
+  // Android companion field as context, but never reapply an untouched
+  // preference or substitute for an explicitly invalid incoming value.
+  const companion = key => own(android, key) ? android[key] : previous[key];
+  const mode = companion('THEME_MODE');
+  const amoled = companion('AMOLED_BLACK');
   const validAmoled = amoled === undefined || typeof amoled === 'boolean';
-  if (validAmoled) {
+  if (validAmoled && (own(android, 'THEME_MODE') || own(android, 'AMOLED_BLACK'))) {
     if (mode === 'light') result.desktopTheme = 'light';
     if (mode === 'dark') result.desktopTheme = amoled === true ? 'oled' : 'dark';
     // Android supports system theme + AMOLED-at-night; Desktop cannot
@@ -117,9 +121,10 @@ function fromAndroidPreferences(android) {
 
   // A custom Android accent changes the effective Material 3 palette.
   // Desktop cannot reproduce it, so never claim the base palette is equivalent.
-  const customAccent = typeof android.CUSTOM_ACCENT_COLOR === 'string' &&
-    android.CUSTOM_ACCENT_COLOR.trim().length > 0;
-  if (!customAccent && !(mode === 'system' && amoled === true)) {
+  const accent = companion('CUSTOM_ACCENT_COLOR');
+  const customAccent = typeof accent === 'string' && accent.trim().length > 0;
+  if (own(android, 'APP_THEME_ID') && !customAccent &&
+      !(mode === 'system' && amoled === true)) {
     const themeId = androidPaletteId(android.APP_THEME_ID, mode);
     if (themeId !== null) result.desktopPalette = paletteIds[themeId - 100];
   }
@@ -143,10 +148,16 @@ function fromAndroidPreferences(android) {
         Number.isFinite(chapter.lineHeight) &&
         chapter.lineHeight >= 1.2 && chapter.lineHeight <= 2.6)
       result.desktopLineHeight = chapter.lineHeight;
-    const match = originalReaderThemes.find(theme =>
-      sameColor(chapter.theme, theme[1]) &&
-      sameColor(chapter.textColor, theme[2]));
-    if (match) result.desktopReaderTheme = match[0];
+    // A reader preset is a color pair. A partial update can use the saved
+    // native counterpart, but a font-only import must not change the theme.
+    if (own(chapter, 'theme') || own(chapter, 'textColor')) {
+      const old = parseObject(previous.CHAPTER_READER_SETTINGS) || {};
+      const background = own(chapter, 'theme') ? chapter.theme : old.theme;
+      const foreground = own(chapter, 'textColor') ? chapter.textColor : old.textColor;
+      const match = originalReaderThemes.find(theme =>
+        sameColor(background, theme[1]) && sameColor(foreground, theme[2]));
+      if (match) result.desktopReaderTheme = match[0];
+    }
   }
 
   const general = parseObject(android.CHAPTER_GENERAL_SETTINGS);
