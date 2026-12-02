@@ -465,9 +465,10 @@ async function exportBackupAttempt({ state, contentDirectory, filename, includeD
     }
     if (staging !== workspace) {
       copyingToDestination = true;
-      await pipeline(fs.createReadStream(stagedZip), new Transform({
+      // One larger sequential request per chunk reduces network/FUSE overhead.
+      await pipeline(fs.createReadStream(stagedZip, { highWaterMark: READ_WINDOW }), new Transform({
         transform(chunk, _encoding, callback) { progress(chunk.length); callback(null, chunk); },
-      }), fs.createWriteStream(temp, { flags: 'wx' }));
+      }), fs.createWriteStream(temp, { flags: 'wx', highWaterMark: READ_WINDOW }));
       if ((await fs.promises.stat(temp)).size !== (await fs.promises.stat(stagedZip)).size)
         throw new Error('Cópia do backup incompleta');
     }
@@ -661,14 +662,14 @@ async function localizeRemoteArchive(filename, workspace, progress, forceLocalSt
   const staged = path.join(workspace, 'source.zip');
   try {
     await pipeline(
-      fs.createReadStream(filename),
+      fs.createReadStream(filename, { highWaterMark: READ_WINDOW }),
       new Transform({
         transform(chunk, _encoding, callback) {
           progress(chunk.length);
           callback(null, chunk);
         },
       }),
-      fs.createWriteStream(staged, { flags: 'wx' }),
+      fs.createWriteStream(staged, { flags: 'wx', highWaterMark: READ_WINDOW }),
     );
   } catch (error) {
     await fs.promises.rm(staged, { force: true });
@@ -928,9 +929,11 @@ async function importBackup({
       try {
         // Close archive handles before removing scratch files (Windows
         // requires this even when an import fails before metadata parsing).
-        await Promise.all(openArchives.map(indexed => indexed.close()));
-        if (readWorkspace !== workspace)
-          await fs.promises.rm(readWorkspace, { recursive: true, force: true });
+        try { await Promise.all(openArchives.map(indexed => indexed.close())); }
+        finally {
+          if (readWorkspace !== workspace)
+            await fs.promises.rm(readWorkspace, { recursive: true, force: true });
+        }
       } finally {
         await fs.promises.rm(workspace, { recursive: true, force: true });
       }

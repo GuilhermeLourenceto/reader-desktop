@@ -48,14 +48,13 @@ function backupJob(input) {
         reject(error);
       } else resolve(value);
     };
-    // No total duration cap. Slow network volumes may have long single
-    // operations (mount latency, central directory, OS writeback). The
-    // timeout measures inactivity, not archive size or total duration.
+    // No duration cap on libraries containing many gigabytes of offline chapters.
+    // A stalled worker still terminates after five minutes without progress.
     const watchdog = () => {
       clearTimeout(timer);
       timer = setTimeout(() => finish(new Error(
-        'Backup sem progresso por dez minutos. Os dados atuais foram mantidos.',
-      )), 600000);
+        'Backup sem progresso por cinco minutos. Os dados atuais foram mantidos.',
+      )), 300000);
     };
     watchdog();
     worker.on('message', value => {
