@@ -1,6 +1,7 @@
 // ZIP64 streaming I/O stays off the Electron renderer.
 const { parentPort, workerData } = require('node:worker_threads');
 const { exportBackup, importBackup } = require('./zipStreaming.cjs');
+// A progress pulse is emitted only after real I/O or metadata work.
 let lastPulse = Date.now();
 const progress = () => {
   const now = Date.now();

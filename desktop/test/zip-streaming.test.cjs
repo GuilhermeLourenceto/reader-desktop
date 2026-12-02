@@ -548,3 +548,67 @@ test('remote input with unknown free capacity attempts a sequential local copy',
     assert.equal(fs.readdirSync(store.directory).length, 0);
   } finally { writes.mock.restore(); capacity.mock.restore(); }
 });
+
+test('large ZIP comments and small stored/deflated entries import through the bounded reader', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-comment-zip-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new DiskFiles(path.join(root, 'content'));
+  const filename = path.join(root, 'android.zip');
+  const zip = new AdmZip();
+  zip.addFile('Version.json', Buffer.from(JSON.stringify({ formatVersion: 2,
+    sections: { library: false, settings: true, plugins: false, downloadedFiles: false } })));
+  zip.addFile('Setting.json', Buffer.from('{"APP_LOCALE":"en"}'));
+  zip.addZipComment('Android archive comment '.repeat(1000));
+  zip.writeZip(filename);
+  const restored = await importBackup({ filename, contentDirectory: store.directory });
+  assert.equal(restored.state.settings.APP_LOCALE, 'en');
+  assert.deepEqual(fs.readdirSync(store.directory), []);
+});
+
+test('bounded small-entry reader still rejects a damaged stored payload by CRC', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-small-crc-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new DiskFiles(path.join(root, 'content'));
+  const filename = path.join(root, 'corrupt.zip');
+  const writer = await new ZipWriter(filename).open();
+  const manifest = Buffer.from(JSON.stringify({ formatVersion: 2,
+    sections: { library: false, settings: true, plugins: false, downloadedFiles: false } }));
+  const settings = Buffer.from('{"APP_LOCALE":"en"}');
+  await writer.addBuffer('Version.json', manifest, false);
+  await writer.addBuffer('Setting.json', settings, false);
+  await writer.finish();
+  const bytes = fs.readFileSync(filename);
+  const offset = bytes.indexOf(settings);
+  assert.ok(offset > 0);
+  bytes[offset + settings.indexOf('en')] = 0x66;
+  fs.writeFileSync(filename, bytes);
+  await assert.rejects(importBackup({ filename, contentDirectory: store.directory }), /CRC/i);
+  assert.deepEqual(fs.readdirSync(store.directory), []);
+});
+
+test('per-export cache verifies shared small blobs once and never persists between backups', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-shared-export-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new DiskFiles(path.join(root, 'content'));
+  const reference = store.write(Buffer.from('shared payload'));
+  const state = { ...emptyState(), files: Object.fromEntries(
+    Array.from({ length: 100 }, (_, i) => ['Plugins/test/' + i + '.js', reference])) };
+  const filename = path.join(root, 'backup.zip');
+  const actualOpen = fs.promises.open.bind(fs.promises);
+  const target = path.join(store.directory, reference.slice(6));
+  let reads = 0;
+  const mock = t.mock.method(fs.promises, 'open', (name, ...args) => {
+    if (name === target) reads++;
+    return actualOpen(name, ...args);
+  });
+  try {
+    await exportBackup({ state, contentDirectory: store.directory, filename });
+    assert.equal(reads, 1);
+    const imported = await importBackup({ filename, contentDirectory: store.directory });
+    assert.deepEqual(imported.state.files, state.files);
+    const previous = fs.readFileSync(filename);
+    fs.writeFileSync(target, 'damaged');
+    await assert.rejects(exportBackup({ state, contentDirectory: store.directory, filename }), /SHA-256/);
+    assert.deepEqual(fs.readFileSync(filename), previous);
+  } finally { mock.mock.restore(); }
+});

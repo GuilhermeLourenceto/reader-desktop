@@ -26,6 +26,8 @@ const heapLimit = getHeapStatistics().heap_size_limit;
 const MAX_METADATA_ENTRY = Math.max(128 * MiB, Math.min(256 * MiB, Math.floor(heapLimit / 12)));
 const MAX_METADATA_TOTAL = Math.max(384 * MiB, Math.min(1536 * MiB, Math.floor(heapLimit / 3)));
 const SMALL_ENTRY = 256 * 1024;
+const READ_WINDOW = 1024 * 1024;
+const SMALL_SOURCE_CACHE = 8 * MiB;
 const ALREADY_COMPRESSED = /\.(?:png|jpe?g|gif|webp|avif|heic|woff2?|mp3|m4a|ogg|mp4|webm|pdf|zip|epub|gz)$/i;
 // The Linux FUSE filesystem type (rclone, SSHFS, etc). ZIP central-directory
 // reads cause many remote seeks; one sequential copy is substantially faster.
@@ -338,12 +340,37 @@ async function exportBackupAttempt({ state, contentDirectory, filename, includeD
   let staging = workspace;
   let copyingToDestination = false;
   const files = { directory: contentDirectory };
+  // A small, per-export LRU avoids thousands of repeated disk reads when
+  // covers or chapters share an immutable blob. Never cache large assets
+  // or reuse this cache across exports: each new backup verifies fresh bytes.
+  const smallCache = new Map();
+  let cacheBytes = 0;
+  async function cachedSmallSource(value) {
+    const key = typeof value === 'string' && /^@file:[a-f0-9]{64}$/.test(value) ? value : null;
+    if (key && smallCache.has(key)) {
+      const bytes = smallCache.get(key);
+      smallCache.delete(key);
+      smallCache.set(key, bytes);
+      return bytes;
+    }
+    const bytes = await smallSource(files, value);
+    if (key && bytes !== null) {
+      while (smallCache.size && (cacheBytes + bytes.length > SMALL_SOURCE_CACHE || smallCache.size >= 512)) {
+        const oldest = smallCache.keys().next().value;
+        cacheBytes -= smallCache.get(oldest).length;
+        smallCache.delete(oldest);
+      }
+      smallCache.set(key, bytes);
+      cacheBytes += bytes.length;
+    }
+    return bytes;
+  }
   // Account for the manifest, settings, categories, registry and nested
   // archives too, so the export cannot exceed its own import entry budget.
   let count = includeDownloads ? 6 : 5;
   const addStored = async (zip, name, value, compress) => {
     if (++count > MAX_ENTRIES) throw new Error('Backup contém entradas demais');
-    const small = await smallSource(files, value);
+    const small = await cachedSmallSource(value);
     if (small !== null) {
       await zip.addBuffer(name, small, compress, progress);
       return;
@@ -481,9 +508,106 @@ function inspect(directory, budget) {
   return files;
 }
 
+const smallReaders = new WeakMap();
+
+// A bounded window over one open archive replaces per-entry file opens for
+// small stored/deflated entries. Unusual flags, methods or header layouts
+// fall back to unzipper's standard stream parser; CRC is always mandatory.
+class SmallZipReader {
+  constructor(handle, size) {
+    this.handle = handle;
+    this.size = size;
+    this.start = -1;
+    this.window = Buffer.alloc(0);
+  }
+  async read(offset, length) {
+    if (!Number.isSafeInteger(offset) || offset < 0 ||
+        !Number.isSafeInteger(length) || length < 0 ||
+        offset > this.size || length > this.size - offset) return null;
+    if (!length) return Buffer.alloc(0);
+    if (offset < this.start || offset + length > this.start + this.window.length) {
+      const buffer = Buffer.allocUnsafe(Math.min(this.size - offset, Math.max(length, READ_WINDOW)));
+      let count = 0;
+      while (count < buffer.length) {
+        const { bytesRead } = await this.handle.read(buffer, count, buffer.length - count, offset + count);
+        if (!bytesRead) break;
+        count += bytesRead;
+      }
+      this.start = offset;
+      this.window = buffer.subarray(0, count);
+    }
+    const start = offset - this.start;
+    if (start + length > this.window.length) return null;
+    return this.window.subarray(start, start + length);
+  }
+  async directoryOptions() {
+    // A valid standard ZIP may have a 65,535-byte archive comment. The
+    // library's default 80-byte search window cannot find such an EOCD.
+    const start = Math.max(0, this.size - 65557);
+    const tail = await this.read(start, this.size - start);
+    if (tail) {
+      for (let i = tail.length - 22; i >= 0; i--) {
+        if (tail.readUInt32LE(i) === 0x06054b50 &&
+            i + 22 + tail.readUInt16LE(i + 20) === tail.length) {
+          const tailSize = Math.min(this.size, tail.length - i + 20);
+          return { tailSize: Math.max(Math.min(80, this.size), tailSize) };
+        }
+      }
+    }
+    return undefined; // Let the existing parser report unsupported/truncated ZIPs.
+  }
+  async readEntry(entry) {
+    if (![0, 8].includes(entry.compressionMethod) ||
+        (entry.flags & 0x2041) || entry.compressedSize > SMALL_ENTRY ||
+        entry.uncompressedSize > SMALL_ENTRY) return null;
+    const offset = entry.offsetToLocalFileHeader;
+    if (!Number.isSafeInteger(offset) || offset < 0) return null;
+    const header = await this.read(offset, 30);
+    if (!header || header.readUInt32LE(0) !== 0x04034b50 ||
+        header.readUInt16LE(8) !== entry.compressionMethod ||
+        (header.readUInt16LE(6) & 0x2041)) return null;
+    const nameLength = header.readUInt16LE(26);
+    const extraLength = header.readUInt16LE(28);
+    const name = await this.read(offset + 30, nameLength);
+    // Do not guess filename encodings or alternate local-header names.
+    if (!name || !Buffer.isBuffer(entry.pathBuffer) || !name.equals(entry.pathBuffer)) return null;
+    const packed = await this.read(offset + 30 + nameLength + extraLength, entry.compressedSize);
+    if (!packed) return null;
+    const bytes = entry.compressionMethod === 0
+      ? packed
+      : zlib.inflateRawSync(packed, { maxOutputLength: Math.max(1, entry.uncompressedSize) });
+    if (bytes.length !== entry.uncompressedSize) throw new Error('Entrada ZIP incompleta');
+    const expected = entry.crc32 ?? entry.vars?.crc32;
+    if (!Number.isSafeInteger(expected) || (zlib.crc32(bytes) >>> 0) !== (expected >>> 0))
+      throw new Error('CRC incorreto no backup');
+    // Do not retain a 1 MiB window for every 1 KiB JSON/cover.
+    return Buffer.from(bytes);
+  }
+}
+
+async function openIndexedArchive(filename, budget) {
+  const handle = await fs.promises.open(filename, 'r');
+  try {
+    const reader = new SmallZipReader(handle, (await handle.stat()).size);
+    const entries = inspect(await unzipper.Open.file(filename, await reader.directoryOptions()), budget);
+    for (const entry of entries.values()) smallReaders.set(entry, reader);
+    return { entries, close: () => handle.close() };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
 async function copyEntry(entry, destination, limit, progress, returnBuffer = false) {
   if (entry.uncompressedSize > limit)
     throw new Error('Entrada ZIP excede o limite individual de segurança');
+  if (returnBuffer && entry.uncompressedSize <= SMALL_ENTRY) {
+    const bytes = await smallReaders.get(entry)?.readEntry(entry);
+    if (bytes != null) {
+      progress(bytes.length);
+      return bytes;
+    }
+  }
   // The bounded write and OS quota are authoritative. Do not reject a
   // small file because of an arbitrary free-space reserve or an unreliable
   // network filesystem capacity report.
@@ -567,6 +691,12 @@ async function importBackup({
   const importedNewHashes = new Set();
   let completed = false;
   let readWorkspace = workspace;
+  const openArchives = [];
+  async function indexArchive(filename) {
+    const indexed = await openIndexedArchive(filename, budget);
+    openArchives.push(indexed);
+    return indexed.entries;
+  }
   try {
     // Keep final blobs on their own volume for atomic publication. If that
     // volume is remote, extract archive containers onto local scratch when
@@ -591,7 +721,7 @@ async function importBackup({
         return fallback;
       }
     }
-    const outer = inspect(await unzipper.Open.file(localFilename), budget);
+    const outer = await indexArchive(localFilename);
     let metadata = outer, prefix = '';
     if (!outer.has('Version.json')) {
       const candidates = [...outer.keys()].filter(name =>
@@ -603,7 +733,7 @@ async function importBackup({
         // Other safe-path entries (README, OS metadata, etc.) are not
         // extracted. Required LNReader members must still be unambiguous.
         const nestedName = await stageNested(outer.get(dataName), 'data.zip');
-        metadata = inspect(await unzipper.Open.file(nestedName), budget);
+        metadata = await indexArchive(nestedName);
       }
       // Android also accepts unwrapped legacy v1 archives without Version.json.
     }
@@ -756,9 +886,10 @@ async function importBackup({
       const chosen = outer.get(prefix + archive) || metadata.get(archive);
       if (!chosen) throw new Error('Backup sem ' + archive);
       const nestedFile = await stageNested(chosen, randomUUID() + '.zip');
+      let indexed;
       try {
-        const entries = inspect(await unzipper.Open.file(nestedFile), budget);
-        for (const [name, entry] of entries) {
+        indexed = await openIndexedArchive(nestedFile, budget);
+        for (const [name, entry] of indexed.entries) {
           const target = base ? base + name : name;
           if (androidLibrary && target.startsWith('Novels/')) {
             const relative = target.slice('Novels/'.length);
@@ -769,7 +900,8 @@ async function importBackup({
             await store(target, entry);
         }
       } finally {
-        await fs.promises.rm(nestedFile, { force: true });
+        try { await indexed?.close(); }
+        finally { await fs.promises.rm(nestedFile, { force: true }); }
       }
     };
     if (isV2) {
@@ -794,6 +926,9 @@ async function importBackup({
         await new DiskFiles(contentDirectory).cleanupImported([...importedNewHashes]);
     } finally {
       try {
+        // Close archive handles before removing scratch files (Windows
+        // requires this even when an import fails before metadata parsing).
+        await Promise.all(openArchives.map(indexed => indexed.close()));
         if (readWorkspace !== workspace)
           await fs.promises.rm(readWorkspace, { recursive: true, force: true });
       } finally {

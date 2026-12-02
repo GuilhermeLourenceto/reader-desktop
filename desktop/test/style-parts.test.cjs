@@ -1,4 +1,4 @@
-// Guard the original stylesheet bytes through future file relocations.
+// Guard the reviewed original cascade independently of deliberate new features.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -13,7 +13,15 @@ function checksum(text) {
 }
 test('modular styles preserve the reviewed CSS cascade before onboarding', () => {
   const css = styleParts.map(file => readFileSync(path.join(root, 'src/styles', file), 'utf8')).join('');
-  assert.equal(css.length, 45787);
-  assert.equal(checksum(css), 'ce20c7f2');
+  // The pin indicator intentionally extends the stylesheet. Check its exact
+  // scoped rules separately so the original cascade remains protected.
+  const pin = css.match(/\.pin-badge \{[^}]*\}\n\.pin-badge \.icon \{[^}]*\}\n/);
+  assert.ok(pin, 'missing scoped pin indicator');
+  assert.match(pin[0], /position: absolute;/);
+  assert.match(pin[0], /background: var\(--primary\);/);
+  assert.match(pin[0], /color: var\(--onPrimary\);/);
+  const original = css.replace(pin[0], '');
+  assert.equal(original.length, 45787);
+  assert.equal(checksum(original), 'ce20c7f2');
   assert.ok(css.includes('.reader-view') && css.includes('.settings-group') && css.includes('.source'));
 });
