@@ -40,7 +40,8 @@ if (!process.versions.electron) {
     const hashes = backups.map(sha);
     const electron = require('electron');
     for (const phase of ['request', 'verify']) {
-      const child = spawnSync(electron, [__filename], {
+      const flags = process.argv.includes('--no-sandbox') ? ['--no-sandbox'] : [];
+      const child = spawnSync(electron, [...flags, __filename], {
         env: { ...process.env, READER_RESET_PROFILE: profile, READER_RESET_PHASE: phase },
         timeout: 90000, stdio: 'inherit',
       });

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset } = require('../src/infrastructure/resetData.cjs');
+const { sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, canCancelReset, cancelPendingReset, inspectReset, completeReset } = require('../src/infrastructure/resetData.cjs');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-reset-'));
@@ -185,4 +185,71 @@ test('an abandoned import workspace link is blocked before any deletion', async 
   fs.symlinkSync(outside, path.join(profile, 'content', '.reader-import-Ab12Cd'), process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(inspectReset(profile, profile), /RESET_UNSAFE/);
   assert.equal(fs.readFileSync(filename, 'utf8'), 'keep');
+});
+
+test('Chromium SharedStorage is a file, with SQLite sidecars, not an unsafe directory', async t => {
+  const { profile, put, reset } = fixture(t);
+  put('library.json');
+  for (const name of ['SharedStorage', 'SharedStorage-wal', 'SharedStorage-shm', 'SharedStorage-journal'])
+    put(name, 'SQLite database fixture');
+  put('Partitions/lnreader-source-old/SharedStorage', 'SQLite database fixture');
+  await inspectReset(profile, profile, { browserHeaders: false });
+  await inspectReset(profile, profile);
+  markReset(profile);
+  await reset(async paths => assert.equal(paths.length, 1));
+  assert.equal(pendingReset(profile), false);
+});
+
+test('known Chromium directories are inspected, not silently skipped', async t => {
+  for (const name of ['FileSystem', 'BackgroundFetch', 'ScriptCache', 'Media Licenses', 'SharedStorage']) {
+    await t.test(name, async inner => {
+      const { profile, put } = fixture(inner);
+      put(name + '/cache.dat', 'normal browser data');
+      await inspectReset(profile, profile);
+      put(name + '/backup.ZIP', Buffer.from('504b0506' + '00'.repeat(18), 'hex'));
+      await assert.rejects(inspectReset(profile, profile), /RESET_ARCHIVE/);
+    });
+  }
+});
+
+test('SharedStorage still protects links and renamed ZIP archives', async t => {
+  const { root, profile, put } = fixture(t);
+  const outside = path.join(root, 'external');
+  fs.writeFileSync(outside, 'keep');
+  const db = path.join(profile, 'SharedStorage');
+  fs.linkSync(outside, db);
+  await assert.rejects(inspectReset(profile, profile), /RESET_UNSAFE/);
+  fs.unlinkSync(db);
+  const archive = put('SharedStorage-wal', Buffer.from('504b0506' + '00'.repeat(18), 'hex'));
+  await assert.rejects(inspectReset(profile, profile), /RESET_ARCHIVE/);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'keep');
+  assert.equal(fs.existsSync(archive), true);
+});
+
+test('preflight failure may be cancelled without deleting the old library or ZIP', async t => {
+  const { profile, put, reset } = fixture(t);
+  const library = put('library.json', 'old library');
+  const archive = put('SharedStorage', Buffer.from('504b0506' + '00'.repeat(18), 'hex'));
+  const before = digest(archive);
+  markReset(profile, 'pt-BR');
+  await assert.rejects(reset(), /RESET_ARCHIVE/);
+  assert.equal(canCancelReset(profile), true);
+  assert.equal(cancelPendingReset(profile), true);
+  assert.equal(pendingReset(profile), false);
+  assert.equal(fs.readFileSync(library, 'utf8'), 'old library');
+  assert.equal(digest(archive), before);
+});
+
+test('after destructive phase begins and for legacy markers, cancellation is refused', async t => {
+  const { profile, put, reset } = fixture(t);
+  put('library.json');
+  markReset(profile);
+  await assert.rejects(reset(async () => { throw Error('session failure'); }), /session failure/);
+  assert.equal(canCancelReset(profile), false);
+  assert.equal(cancelPendingReset(profile), false);
+  assert.equal(pendingReset(profile), true);
+  await reset();
+  put('reset-pending.json', '{"version":1}');
+  assert.equal(canCancelReset(profile), false);
+  assert.equal(cancelPendingReset(profile), false);
 });

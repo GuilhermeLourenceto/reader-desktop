@@ -26,7 +26,7 @@ const {
 } = require('./storage.cjs');
 const { emptyState, safePath } = require('./backup.cjs');
 const { backupJob, isBackupJobActive } = require('./backupJobs.cjs');
-const { sameStoragePath, sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset } = require('./infrastructure/resetData.cjs');
+const { sameStoragePath, sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, canCancelReset, cancelPendingReset, inspectReset, completeReset } = require('./infrastructure/resetData.cjs');
 const { planRestore, rewriteOfflineReferences } = require('./restorePlan.cjs');
 const { Parser: HtmlParser } = require('htmlparser2');
 const { createAutoBackupManager } = require('./autoBackup.cjs');
@@ -167,6 +167,10 @@ app
                 'backgroundFetch', 'cache', 'cookies', 'fileSystems',
                 'indexedDB', 'localStorage', 'serviceWorkers',
               ] });
+              // Clear all StoragePartition data, including Chromium storage
+              // types not exposed by the clearData string list (Shared Storage).
+              // This is not recursive filesystem deletion or download removal.
+              await currentSession.clearStorageData();
               await currentSession.clearAuthCache();
               await currentSession.cookies.flushStore();
               currentSession.flushStorageData();
@@ -177,13 +181,15 @@ app
           })),
         });
       } catch (error) {
+        const cancellable = canCancelReset(profile);
         const recovery = await dialog.showMessageBox({
           type: 'warning', noLink: true,
           message: ui('Redefinição pendente'),
           detail: ui('Não foi possível concluir a limpeza. Mova backups das pastas internas ou verifique as permissões e abra o aplicativo novamente.') + '\n\n' + error.message,
-          buttons: [ui('Fechar'), ui('Tentar novamente')],
+          buttons: [ui('Fechar'), ui('Tentar novamente'), ...(cancellable ? [ui('Cancelar redefinição')] : [])],
           defaultId: 0, cancelId: 0,
         });
+        if (cancellable && recovery.response === 2 && cancelPendingReset(profile)) break;
         if (recovery.response !== 1) {
           app.exit(1);
           return;

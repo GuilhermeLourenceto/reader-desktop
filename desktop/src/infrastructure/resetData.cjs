@@ -14,12 +14,17 @@ const BROWSER_DIRS = new Set([
   'cache', 'code cache', 'gpucache', 'dawngraphitecache', 'dawnwebgpucache',
   'shadercache', 'grshadercache', 'graphitedawncache', 'dawncache', 'media cache',
   'local storage', 'session storage', 'indexeddb', 'service worker',
-  'file system', 'webstorage', 'databases', 'network', 'storage',
-  'cachestorage', 'blob_storage', 'shared dictionary', 'sharedstorage',
+  'file system', 'filesystem', 'webstorage', 'databases', 'network', 'storage',
+  'backgroundfetch', 'scriptcache', 'media licenses',
+  'cachestorage', 'blob_storage', 'shared dictionary',
   'shared_proto_db', 'web applications', 'extension state',
   'local extension settings', 'sync extension settings',
   'extension rules', 'extensions', 'reporting and nel',
 ]);
+// SharedStorage is a SQLite database in Chromium, not necessarily a directory.
+// Preserve support for the historical directory layout, but validate regular
+// databases and their sidecars as files, never as arbitrary directories.
+const BROWSER_FILES = /^(?:SharedStorage|Media Licenses\.db|Cookies|History|Web Data|Login Data|Network Persistent State|Trust Tokens|QuotaManager|TransportSecurity|Preferences|Local State|InterestGroups|BrowsingTopicsSiteData|Attribution Reporting)(?:-journal|-wal|-shm)?$/i;
 const ROOT_DATA = /^(?:library|before-restore)\.json(?:\.bak|\.tmp|\.corrupt-\d+)?$|^automatic-backup-status\.json(?:\.tmp)?$/;
 const BLOB = /^[a-f0-9]{64}(?:\.[a-f0-9-]{36}\.tmp|\.tmp)?$/;
 const IMPORT_WORKSPACE = /^\.reader-import-[a-z0-9]{6}$/i;
@@ -112,7 +117,8 @@ function readResetMarker(profile) {
   try { marker = JSON.parse(fs.readFileSync(filename, 'utf8')); }
   catch { unsafe(filename); }
   if (!marker || marker.version !== 1 ||
-      Object.keys(marker).some(key => !['version', 'locale'].includes(key)) ||
+      Object.keys(marker).some(key => !['version', 'locale', 'phase'].includes(key)) ||
+      (Object.hasOwn(marker, 'phase') && !['prepared', 'erasing'].includes(marker.phase)) ||
       (Object.hasOwn(marker, 'locale') && !RESET_LOCALES.has(marker.locale))) unsafe(filename);
   return marker;
 }
@@ -122,16 +128,14 @@ function resetLocale(profile) {
   catch { return 'en'; }
 }
 
-function markReset(profile, locale = 'en') {
-  if (pendingReset(profile)) throw new Error('Reset already pending');
+function writeResetMarker(profile, marker) {
   const target = path.join(profile, MARKER);
   const temporary = target + '.' + randomUUID() + '.tmp';
   let published = false;
   try {
     const fd = fs.openSync(temporary, 'wx', 0o600);
     try {
-      const language = RESET_LOCALES.has(locale) ? locale : 'en';
-      fs.writeFileSync(fd, JSON.stringify({ version: 1, locale: language }) + '\n');
+      fs.writeFileSync(fd, JSON.stringify(marker) + '\n');
       fs.fsyncSync(fd);
     }
     finally { fs.closeSync(fd); }
@@ -141,6 +145,26 @@ function markReset(profile, locale = 'en') {
   } finally {
     if (!published) fs.rmSync(temporary, { force: true });
   }
+}
+
+function markReset(profile, locale = 'en') {
+  if (pendingReset(profile)) throw new Error('Reset already pending');
+  const language = RESET_LOCALES.has(locale) ? locale : 'en';
+  writeResetMarker(profile, { version: 1, locale: language, phase: 'prepared' });
+}
+
+// Legacy markers may have survived a partial deletion, so they are never
+// cancellable. Only a durable prepared marker proves deletion has not begun.
+function canCancelReset(profile) {
+  try { return readResetMarker(profile).phase === 'prepared'; }
+  catch { return false; }
+}
+
+function cancelPendingReset(profile) {
+  if (!canCancelReset(profile)) return false;
+  fs.unlinkSync(path.join(profile, MARKER));
+  syncDirectory(profile);
+  return true;
 }
 
 async function getInfo(filename) {
@@ -254,10 +278,11 @@ async function inspectReset(profile, browserRoot, { browserHeaders = true } = {}
             sessionPaths.push(target);
           }
         }
-      } else if (BROWSER_DIRS.has(name.toLowerCase())) {
+      } else if (BROWSER_DIRS.has(name.toLowerCase()) ||
+          (name.toLowerCase() === 'sharedstorage' && info.isDirectory())) {
         if (!await safeDirectory(filename, device)) continue;
         await scanBrowser(filename);
-      } else if (/^(?:Cookies|History|Web Data|Login Data|Network Persistent State|Trust Tokens|QuotaManager|TransportSecurity|Preferences|Local State)(?:-journal|-wal|-shm)?$/i.test(name)) {
+      } else if (BROWSER_FILES.test(name)) {
         await assertFile(filename, info, device, browserHeaders);
       }
       // Root-level exports and other ordinary files are not deleted by us.
@@ -269,8 +294,12 @@ async function inspectReset(profile, browserRoot, { browserHeaders = true } = {}
 
 async function completeReset({ profile, browserRoot, clearSessions, writeInitial }) {
   const marker = path.join(profile, MARKER);
-  readResetMarker(profile);
+  const pending = readResetMarker(profile);
   const plan = await inspectReset(profile, browserRoot);
+  // Persist the irreversible phase before the first destructive operation.
+  // If preflight fails, the user may safely cancel and keep the old library.
+  if (pending.phase === 'prepared')
+    writeResetMarker(profile, { ...pending, phase: 'erasing' });
   // No renderer, backup manager or library recovery is running at this point.
   // If the browser refuses cleanup, leave the marker and library untouched.
   await clearSessions(plan.sessionPaths);
@@ -293,4 +322,4 @@ async function completeReset({ profile, browserRoot, clearSessions, writeInitial
   syncDirectory(profile);
 }
 
-module.exports = { sameStoragePath, sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, inspectReset, completeReset };
+module.exports = { sameStoragePath, sourcePartitionName, resetSessionForPath, freshSettings, pendingReset, markReset, resetLocale, canCancelReset, cancelPendingReset, inspectReset, completeReset };
