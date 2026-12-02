@@ -35,4 +35,12 @@ function countChapterStatuses(chapters) {
   return { downloaded, unread };
 }
 
-module.exports = { nextNovelPage, nextChapterId, countChapterStatuses };
+// Stable partition: pins remain above the selected order without an extra
+// O(n log n) sort. Filtering is done before this function by the caller.
+function pinnedFirst(books) {
+  const pinned = [], rest = [];
+  for (const book of books)
+    (book.desktopPinned === true ? pinned : rest).push(book);
+  return pinned.length ? pinned.concat(rest) : books;
+}
+module.exports = { nextNovelPage, nextChapterId, countChapterStatuses, pinnedFirst };

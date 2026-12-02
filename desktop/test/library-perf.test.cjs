@@ -89,3 +89,13 @@ test('badge counts match original filters in a large synthetic book', () => {
     unread: chapters.filter(chapter => chapter.unread !== false).length,
   });
 });
+
+test('pinned books stay first in an 80k library without disturbing relative order or source records', () => {
+  const { pinnedFirst } = require('../src/domain/libraryPerf.cjs');
+  const books = Array.from({ length: 80000 }, (_, i) => ({ id: i + 1, desktopPinned: i % 9999 === 0 }));
+  const result = pinnedFirst(books);
+  const pins = books.filter(book => book.desktopPinned);
+  assert.deepEqual(result.slice(0, pins.length), pins);
+  assert.deepEqual(result.slice(pins.length), books.filter(book => !book.desktopPinned));
+  assert.equal(books[1].id, 2);
+});

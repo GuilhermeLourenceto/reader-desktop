@@ -1,7 +1,7 @@
 // Non-destructive restore for LNReader Android and Reader Desktop archives.
 const { isDeepStrictEqual } = require('node:util');
 const { validateState } = require('./storage.cjs');
-const { fromAndroidPreferences } = require('./state/backupPreferences.cjs');
+const { fromAndroidPreferences, mergeAndroidPreferences } = require('./state/backupPreferences.cjs');
 const { preserveDesktopPreferences } = require('./state/preserveDesktopPreferences.cjs');
 
 // A replacement's destination may itself be another original path. Apply
@@ -91,6 +91,12 @@ function planRestore(current, restored, importFiles = files => files,
       for (const old of previous?.chapters || [])
         if (!chapterPaths.has(old.path)) chapters.push(old);
       const merged = { ...previous, ...novel, id, chapters };
+      // Fixation is a Desktop feature, not a field owned by Android.
+      // Existing explicit choices survive both Android and Desktop imports.
+      if (previous && typeof previous.desktopPinned === 'boolean')
+        merged.desktopPinned = previous.desktopPinned;
+      else if (!restored.isDesktopBackup || typeof merged.desktopPinned !== 'boolean')
+        delete merged.desktopPinned;
       if (previous) novels[positions.get(previous.id)] = merged;
       else {
         positions.set(id, novels.length);
@@ -126,11 +132,11 @@ function planRestore(current, restored, importFiles = files => files,
   }
 
   if (sections.settings && !missing.has('settings')) {
-    // Keep existing local and Android-only values. New keys from the backup
-    // are retained for round-tripping, while recognized Android equivalents
-    // are translated explicitly below. A foreign/unknown value must not
-    // overwrite an existing choice just because its name matches.
-    const settings = { ...backup.settings, ...current.settings };
+    // Keep local PC preferences, but refresh valid native Android values
+    // so the next export cannot resurrect an older mobile preference.
+    const settings = restored.isDesktopBackup
+      ? { ...backup.settings, ...current.settings }
+      : mergeAndroidPreferences(current.settings, backup.settings);
     // Desktop options are local to this installation; Android does not own them.
     for (const key of Object.keys(settings)) {
       if (!key.startsWith('desktop')) continue;

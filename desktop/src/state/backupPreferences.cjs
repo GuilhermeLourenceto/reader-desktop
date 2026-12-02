@@ -44,6 +44,58 @@ function androidPaletteId(value, mode) {
   return null;
 }
 
+// LNReader v2.1.4 LanguagePickerModal: valid native locales include
+// languages not yet available on Desktop, and the empty system selection.
+const nativeLocales = new Set(['', 'af', 'ar', 'as', 'ca', 'cs', 'da', 'de',
+  'el', 'en', 'es', 'fi', 'fr', 'he', 'hi', 'hu', 'id', 'it', 'ja', 'ko',
+  'nl', 'no', 'or', 'pl', 'pt', 'pt-BR', 'ro', 'ru', 'sq', 'sr', 'sv', 'tr',
+  'uk', 'vi', 'zh-CN', 'zh-TW']);
+const nativeScalars = {
+  APP_LOCALE: value => nativeLocales.has(value),
+  THEME_MODE: value => ['light', 'dark', 'system'].includes(value),
+  AMOLED_BLACK: value => typeof value === 'boolean',
+  APP_THEME_ID: value => value === -1 || value === '-1' ||
+    androidPaletteId(value, 'light') !== null || androidPaletteId(value, 'dark') !== null,
+  CUSTOM_ACCENT_COLOR: value => value === null || typeof value === 'string',
+};
+const string = value => typeof value === 'string';
+const boolean = value => typeof value === 'boolean';
+const number = value => typeof value === 'number' && Number.isFinite(value);
+const nativeGroups = {
+  APP_SETTINGS: {},
+  BROWSE_SETTINGS: {},
+  LIBRARY_SETTINGS: { incognitoMode: boolean, downloadedOnlyMode: boolean },
+  CHAPTER_READER_SETTINGS: { theme: string, textColor: string, textAlign: string,
+    fontFamily: string, lineHeight: number, textSize: number, padding: number },
+  CHAPTER_GENERAL_SETTINGS: { pageReader: boolean },
+};
+
+// Native values must reflect the most recent Android backup, even when
+// Desktop cannot render them. Preserve unknown/local keys and invalid
+// updates; merge partial JSON groups instead of replacing unrelated fields.
+function mergeAndroidPreferences(previous, incoming) {
+  const result = { ...incoming, ...previous };
+  for (const [key, valid] of Object.entries(nativeScalars))
+    if (own(incoming, key) && valid(incoming[key])) result[key] = incoming[key];
+  for (const [key, validators] of Object.entries(nativeGroups)) {
+    if (!own(incoming, key)) continue;
+    const updated = parseObject(incoming[key]);
+    if (!updated) continue;
+    const old = parseObject(previous[key]) || {};
+    const merged = { ...old };
+    for (const [field, value] of Object.entries(updated)) {
+      if (own(validators, field) && !validators[field](value)) continue;
+      // defineProperty avoids invoking the legacy __proto__ setter.
+      Object.defineProperty(merged, field, {
+        value, enumerable: true, configurable: true, writable: true,
+      });
+    }
+    if (JSON.stringify(merged) !== JSON.stringify(old) || !own(previous, key))
+      result[key] = typeof incoming[key] === 'string' ? JSON.stringify(merged) : merged;
+  }
+  return result;
+}
+
 function fromAndroidPreferences(android) {
   if (!isObject(android)) return {};
   const result = {};
@@ -199,4 +251,4 @@ function toAndroidPreferences(settings) {
   return result;
 }
 
-module.exports = { fromAndroidPreferences, toAndroidPreferences };
+module.exports = { fromAndroidPreferences, toAndroidPreferences, mergeAndroidPreferences };

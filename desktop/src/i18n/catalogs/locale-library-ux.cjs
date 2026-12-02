@@ -1,4 +1,7 @@
 module.exports = `
+Fixar obra no topo|Pin book to top|Fijar obra arriba|Épingler en haut|Werk oben anheften|Fissa opera in alto|Закрепить произведение сверху|作品を先頭に固定|작품을 맨 위에 고정|置顶作品
+Desafixar obra do topo|Unpin book|Desfijar obra|Désépingler|Werk lösen|Rimuovi fissaggio|Открепить произведение|作品の固定を解除|작품 고정 해제|取消置顶
+Obra fixada|Pinned book|Obra fijada|Œuvre épinglée|Angeheftetes Werk|Opera fissata|Закреплённое произведение|固定された作品|고정된 작품|已置顶作品
 Hoje|Today|Hoy|Aujourd’hui|Heute|Oggi|Сегодня|今日|오늘|今天
 Ontem|Yesterday|Ayer|Hier|Gestern|Ieri|Вчера|昨日|어제|昨天
 Mostrar mais histórico|Show more history|Mostrar más historial|Afficher plus d'historique|Mehr Verlauf anzeigen|Mostra altra cronologia|Показать больше истории|履歴をさらに表示|기록 더 보기|显示更多历史记录

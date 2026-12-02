@@ -787,3 +787,17 @@ test('explicitly selected offline archive books can reset reading without removi
   assert.equal(current.current.novels[0].inLibrary, false);
   assert.equal(current.current.novels[1].chapters[0].progress, 10);
 });
+
+test('pin and unpin explicitly selected offline books without modifying chapters or favorites', async () => {
+  const original = { id: 1, inLibrary: false, chapters: [{ id: 10, isDownloaded: true, progress: 82 }] };
+  const current = ref({ novels: [original] });
+  const { libraryAction } = loadFeature('library/libraryActions.js').createLibraryActions({
+    current, update: state => { current.current = state; },
+  });
+  await libraryAction('pin', [1]);
+  assert.equal(current.current.novels[0].desktopPinned, true);
+  assert.equal(current.current.novels[0].chapters, original.chapters);
+  assert.equal(current.current.novels[0].inLibrary, false);
+  await libraryAction('unpin', [1]);
+  assert.equal(current.current.novels[0].desktopPinned, false);
+});

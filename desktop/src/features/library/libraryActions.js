@@ -14,7 +14,14 @@ export function createLibraryActions({
     );
     const eligible = new Set(books.map(book => book.id));
     if (!books.length) return;
-    if (action === 'remove') {
+    if (action === 'pin' || action === 'unpin') {
+      const pinned = action === 'pin';
+      update({
+        ...current.current,
+        novels: current.current.novels.map(book =>
+          eligible.has(book.id) ? { ...book, desktopPinned: pinned } : book),
+      });
+    } else if (action === 'remove') {
       if (
         !window.confirm(
           translateMessage(

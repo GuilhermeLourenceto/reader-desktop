@@ -208,6 +208,10 @@ function parseBackupEntries(
           if (cover.present) retained.cover = cover.value;
           else delete retained.cover;
         }
+        // Pins are optional Desktop manifest metadata, not Android DB fields.
+        const pins = version.desktopState?.pinnedNovels;
+        if (pins && Object.hasOwn(pins, String(novel.id)) && typeof pins[novel.id] === 'boolean')
+          retained = { ...retained, desktopPinned: pins[novel.id] };
         state.novels.push(retained);
       }
     }
@@ -332,8 +336,14 @@ function desktopCoverOverrides(novels, files) {
   }
   return Object.fromEntries(overrides);
 }
+function desktopPinnedNovels(novels) {
+  return Object.fromEntries(novels.filter(novel => typeof novel.desktopPinned === 'boolean')
+    .map(novel => [novel.id, novel.desktopPinned]));
+}
 function androidNovelRecord(novel, files = {}) {
-  let record = novel;
+  // Do not send Desktop-only fixation to the Android database.
+  const { desktopPinned: _pin, ...native } = novel;
+  let record = native;
   if (Array.isArray(novel.genres)) record = { ...record, genres: novel.genres.join(', ') };
   const cover = androidCover(novel, files);
   return cover === novel.cover ? record : { ...record, cover };
@@ -384,6 +394,7 @@ function createBackup(state, { downloadedFiles = true } = {}) {
       originalSettings: state.settings,
       originalGenres: desktopGenreOverrides(state.novels),
       originalCovers: desktopCoverOverrides(state.novels, files),
+      pinnedNovels: desktopPinnedNovels(state.novels),
     },
     desktopNovelCount: state.novels.length,
     // Backwards-compatible, optional metadata. Preserve exactly the user's
@@ -434,4 +445,4 @@ function createBackup(state, { downloadedFiles = true } = {}) {
   return result;
 }
 module.exports = { safePath, emptyState, parseBackup, parseBackupEntries, createBackup,
-  desktopGenreOverrides, desktopCoverOverrides, androidNovelRecord };
+  desktopGenreOverrides, desktopCoverOverrides, desktopPinnedNovels, androidNovelRecord };

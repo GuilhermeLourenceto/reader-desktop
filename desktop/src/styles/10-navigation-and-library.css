@@ -257,6 +257,20 @@ header {
   font-size: 11px;
   font-weight: 400;
 }
+.pin-badge {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--onPrimary);
+  box-shadow: 0 1px 4px #0005;
+}
+.pin-badge .icon { width: 16px; height: 16px; }
 .badges {
   position: absolute;
   left: 5px;

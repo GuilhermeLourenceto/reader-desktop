@@ -539,3 +539,26 @@ test('restore repairs missing source bundles and covers but retains working loca
   assert.equal(repair.next.files['Novels/site/4/10/index.html'], current.files['Novels/site/4/10/index.html']);
   assert.deepEqual(planRestore(current, restore(incoming)).next.files, current.files);
 });
+
+test('repeated Android imports carry new language back to mobile without resetting PC controls', () => {
+  const current = oldState();
+  current.settings = { ...current.settings, APP_LOCALE: 'zh-TW',
+    desktopInterfaceLanguage: 'pt-BR', desktopReaderAutoHide: false,
+    desktopFontFamily: 'serif', desktopBackupDirectory: '/my/drive' };
+  current.novels[0].desktopPinned = true;
+  const incoming = structuredClone(current);
+  delete incoming.novels[0].desktopPinned;
+  incoming.settings = { APP_LOCALE: 'en', CHAPTER_READER_SETTINGS: '{"fontFamily":"lora"}' };
+  const next = planRestore(current, restore(incoming)).next;
+  assert.equal(next.settings.APP_LOCALE, 'en');
+  assert.equal(next.settings.desktopInterfaceLanguage, 'en');
+  assert.equal(next.settings.desktopFontFamily, 'serif');
+  assert.equal(next.settings.desktopBackupDirectory, '/my/drive');
+  assert.equal(next.settings.desktopReaderAutoHide, false);
+  assert.equal(next.novels[0].desktopPinned, true);
+  incoming.settings.APP_LOCALE = 'ar';
+  const again = planRestore(next, restore(incoming)).next;
+  assert.equal(again.settings.desktopInterfaceLanguage, 'en');
+  assert.equal(again.settings.APP_LOCALE, 'ar');
+  assert.equal(again.novels[0].desktopPinned, true);
+});

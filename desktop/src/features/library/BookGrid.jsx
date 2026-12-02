@@ -99,6 +99,11 @@ export default function BookGrid({
                   <Icon name="book" />
                 </div>
               )}
+              {item.desktopPinned === true && onContext && (
+                <span className="pin-badge" title={t('Obra fixada')} aria-label={t('Obra fixada')}>
+                  <Icon name="pin" />
+                </span>
+              )}
               {item.chapters && settings.desktopShowBadges !== false && (
                 <div className="badges">
                   {chapterCounts[index]?.downloaded > 0 && (

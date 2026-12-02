@@ -226,3 +226,25 @@ test('unknown native preferences are retained while Desktop-only preferences lea
   assert.equal('desktopReaderAutoHide' in result, false);
   assert.equal('desktopReaderHideDelay' in result, false);
 });
+
+test('successive Android backups update native language and preserve unsupported mobile settings', () => {
+  const { mergeAndroidPreferences } = require('../src/state/backupPreferences.cjs');
+  const old = { APP_LOCALE: 'zh-TW', desktopInterfaceLanguage: 'pt-BR',
+    CHAPTER_READER_SETTINGS: '{"fontFamily":"lora","customCSS":"old","lineHeight":1.5}',
+    LIBRARY_SETTINGS: '{"incognitoMode":false,"sortOrder":"old"}' };
+  const fresh = { APP_LOCALE: 'en',
+    CHAPTER_READER_SETTINGS: '{"fontFamily":"arbutus-slab","customCSS":"new"}',
+    LIBRARY_SETTINGS: '{"incognitoMode":true,"sortOrder":"new"}' };
+  const merged = { ...mergeAndroidPreferences(old, fresh), ...fromAndroidPreferences(fresh) };
+  assert.equal(merged.desktopInterfaceLanguage, 'en');
+  const output = toAndroidPreferences(merged);
+  assert.equal(output.APP_LOCALE, 'en');
+  assert.equal(JSON.parse(output.CHAPTER_READER_SETTINGS).fontFamily, 'arbutus-slab');
+  assert.equal(JSON.parse(output.CHAPTER_READER_SETTINGS).customCSS, 'new');
+  assert.equal(JSON.parse(output.CHAPTER_READER_SETTINGS).lineHeight, 1.5);
+  assert.equal(JSON.parse(output.LIBRARY_SETTINGS).sortOrder, 'new');
+  const unsupported = mergeAndroidPreferences(merged, { APP_LOCALE: 'ar' });
+  assert.equal(unsupported.APP_LOCALE, 'ar');
+  assert.equal(unsupported.desktopInterfaceLanguage, 'en');
+  assert.equal(toAndroidPreferences(unsupported).APP_LOCALE, 'ar');
+});

@@ -99,6 +99,15 @@ app.on('browser-window-created', (_event, win) => {
       await wait("document.querySelectorAll('.book').length===1 && document.querySelector('.book strong').textContent.includes('10000')", 'filtered last book');
       await js("(()=>{const input=document.querySelector('input[aria-label=\"Pesquisar na biblioteca\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'');input.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
       await wait("document.querySelector('.grid[data-virtualized=\"true\"]') && document.querySelectorAll('.book').length>1", 'restore virtualized grid');
+      // Test the real context-menu pin, ordering, persistence and unpin;
+      // then continue the existing navigation/filter/download checks.
+      await js("(()=>{const card=document.querySelectorAll('.book-card')[2];card.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:100,clientY:100}));return true})()");
+      await nav('Fixar obra no topo');
+      await wait("document.querySelector('.book strong')?.textContent.includes('00003') && !!document.querySelector('.book-card .pin-badge')", 'pinned book first');
+      await wait("window.desktop.load({metadataOnly:true}).then(s=>s.novels[2].desktopPinned===true)", 'pin persisted');
+      await js("(()=>{document.querySelector('.book-card').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:100,clientY:100}));return true})()");
+      await nav('Desafixar obra do topo');
+      await wait("document.querySelector('.book strong')?.textContent.includes('00001')", 'original ordering restored');
       // Exercise combined filters and order on a huge library without
       // mounting thousands of cards. Category 1 is every fourth novel;
       // downloaded novels are every fifth => precisely 500 matches.

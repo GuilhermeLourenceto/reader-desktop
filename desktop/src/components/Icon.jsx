@@ -25,6 +25,7 @@ export default function Icon({ name, ...props }) {
     check: 'm9 16.2-4.2-4.2L3.4 13.4 9 19 21 7l-1.4-1.4L9 16.2Z',
     unread:
       'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Z',
+    pin: 'M16 3v2l-1 1v5l3 3v2h-5v5l-1 1-1-1v-5H6v-2l3-3V6L8 5V3h8Z',
     bookmark: 'M6 2h12v20l-6-4-6 4V2m2 2v14l4-2.7 4 2.7V4H8Z',
     download:
       'M11 3h2v9l3.5-3.5L18 10l-6 6-6-6 1.5-1.5L11 12V3M4 18h16v3H4v-3Z',

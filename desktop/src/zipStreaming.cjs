@@ -9,7 +9,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { Readable, Transform, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const unzipper = require('unzipper');
-const { safePath, parseBackupEntries, desktopGenreOverrides, desktopCoverOverrides, androidNovelRecord } = require('./backup.cjs');
+const { safePath, parseBackupEntries, desktopGenreOverrides, desktopCoverOverrides, desktopPinnedNovels, androidNovelRecord } = require('./backup.cjs');
 const { validateState, DiskFiles } = require('./storage.cjs');
 const { toAndroidPreferences } = require('./state/backupPreferences.cjs');
 const { chapterPercent } = require('./domain/novels.cjs');
@@ -374,6 +374,7 @@ async function exportBackupAttempt({ state, contentDirectory, filename, includeD
           originalSettings: state.settings,
           originalGenres: desktopGenreOverrides(state.novels),
           originalCovers: desktopCoverOverrides(state.novels, state.files),
+          pinnedNovels: desktopPinnedNovels(state.novels),
         },
         desktopNovelCount: state.novels.length,
         desktopNovelOrder: state.novels.map(novel => novel.id),
@@ -509,9 +510,10 @@ async function localizeRemoteArchive(filename, workspace, progress, forceLocalSt
   const size = (await fs.promises.stat(filename)).size;
   const available = freeBytes(workspace);
   // Staging is an optimization, never a prerequisite for a valid archive.
-  if ((available === null && !forceLocalStage) ||
-      // Leave room for extraction when making the optional extra copy.
-      (available !== null && BigInt(size) + BigInt(Math.min(size, 128 * 1024 * 1024)) > available)) return filename;
+  // Unknown capacity is common on virtual filesystems. Try a sequential
+  // copy rather than forcing tens of thousands of remote random reads.
+  // If staging runs out of space, fall back to the original archive.
+  if (available !== null && BigInt(size) > available) return filename;
   const staged = path.join(workspace, 'source.zip');
   try {
     await pipeline(
@@ -544,10 +546,31 @@ async function importBackup({
   const budget = { count: 0 };
   const importedNewHashes = new Set();
   let completed = false;
+  let readWorkspace = workspace;
   try {
+    // Keep final blobs on their own volume for atomic publication. If that
+    // volume is remote, extract archive containers onto local scratch when
+    // possible, rather than reading every novel JSON over the network.
+    if (isRemoteVolume(contentDirectory) && !isRemoteVolume(os.tmpdir())) {
+      try { readWorkspace = await fs.promises.mkdtemp(path.join(os.tmpdir(), '.reader-import-')); }
+      catch (error) { if (!canRetryWithoutStaging(error)) throw error; }
+    }
     const localFilename = await localizeRemoteArchive(
-      filename, workspace, progress, forceLocalStage,
+      filename, readWorkspace, progress, forceLocalStage,
     );
+    async function stageNested(entry, name) {
+      const preferred = path.join(readWorkspace, name);
+      try {
+        await copyEntry(entry, preferred, Number.MAX_SAFE_INTEGER, progress);
+        return preferred;
+      } catch (error) {
+        if (readWorkspace === workspace || !canRetryWithoutStaging(error)) throw error;
+        await fs.promises.rm(preferred, { force: true });
+        const fallback = path.join(workspace, name);
+        await copyEntry(entry, fallback, Number.MAX_SAFE_INTEGER, progress);
+        return fallback;
+      }
+    }
     const outer = inspect(await unzipper.Open.file(localFilename), budget);
     let metadata = outer, prefix = '';
     if (!outer.has('Version.json')) {
@@ -559,8 +582,7 @@ async function importBackup({
         prefix = dataName.slice(0, -'data.zip'.length);
         // Other safe-path entries (README, OS metadata, etc.) are not
         // extracted. Required LNReader members must still be unambiguous.
-        const nestedName = path.join(workspace, 'data.zip');
-        await copyEntry(outer.get(dataName), nestedName, Number.MAX_SAFE_INTEGER, progress);
+        const nestedName = await stageNested(outer.get(dataName), 'data.zip');
         metadata = inspect(await unzipper.Open.file(nestedName), budget);
       }
       // Android also accepts unwrapped legacy v1 archives without Version.json.
@@ -713,8 +735,7 @@ async function importBackup({
     const importArchive = async (archive, base) => {
       const chosen = outer.get(prefix + archive) || metadata.get(archive);
       if (!chosen) throw new Error('Backup sem ' + archive);
-      const nestedFile = path.join(workspace, randomUUID() + '.zip');
-      await copyEntry(chosen, nestedFile, Number.MAX_SAFE_INTEGER, progress);
+      const nestedFile = await stageNested(chosen, randomUUID() + '.zip');
       try {
         const entries = inspect(await unzipper.Open.file(nestedFile), budget);
         for (const [name, entry] of entries) {
@@ -752,7 +773,12 @@ async function importBackup({
       if (!completed && !deferCleanup)
         await new DiskFiles(contentDirectory).cleanupImported([...importedNewHashes]);
     } finally {
-      await fs.promises.rm(workspace, { recursive: true, force: true });
+      try {
+        if (readWorkspace !== workspace)
+          await fs.promises.rm(readWorkspace, { recursive: true, force: true });
+      } finally {
+        await fs.promises.rm(workspace, { recursive: true, force: true });
+      }
     }
   }
 }

@@ -2,6 +2,7 @@ import { t as translateMessage } from '../../i18n.cjs';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import VirtualBookGrid from './VirtualBookGrid';
 import { categoryDisplayName } from '../../domain/libraryCategoryLabels.cjs';
+import { pinnedFirst } from '../../domain/libraryPerf.cjs';
 export default function Library({
   novels,
   categories,
@@ -63,12 +64,12 @@ export default function Library({
         (typeof book.author === 'string' ? book.author.toLowerCase() : '').includes(term)) &&
       (!category || categoryIds?.has(book.id)),
     );
-    if (sort === 'original') return matches;
-    const ordered = [...matches];
+    if (sort === 'original') return pinnedFirst(matches);
+    const ordered = matches;
     if (sort === 'name-asc') ordered.sort((a, b) => a.name.localeCompare(b.name));
     if (sort === 'name-desc') ordered.sort((a, b) => b.name.localeCompare(a.name));
     if (sort === 'chapters-desc') ordered.sort((a, b) => (b.chapters?.length || 0) - (a.chapters?.length || 0));
-    return ordered;
+    return pinnedFirst(ordered);
   }, [books, category, categorySets, filter, query, downloadedOnly, sort]);
   const scrollToStart = () => scrollContainerRef?.current?.scrollTo({ top: 0 });
   const changeStatus = (value) => {
@@ -406,6 +407,19 @@ export default function Library({
             }}
           >
             {selected.includes(context.book.id) ? 'Desmarcar obra' : 'Selecionar obra'}
+          </button>
+          <button
+            role="menuitem"
+            disabled={busy}
+            onClick={() => {
+              act(context.book.desktopPinned === true ? 'unpin' : 'pin', [context.book.id]);
+              scrollToStart();
+            }}
+          >
+            <Icon name="pin" />
+            {context.book.desktopPinned === true
+              ? translateMessage('Desafixar obra do topo')
+              : translateMessage('Fixar obra no topo')}
           </button>
           <button
             role="menuitem"

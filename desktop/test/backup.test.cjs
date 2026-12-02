@@ -509,3 +509,13 @@ test('legacy export makes a cached cover portable without altering original Desk
   assert.equal(JSON.parse(new AdmZip(bytes).readAsText('NovelAndChapters/7.json')).cover, '/Novels/test/7/cover.png');
   assert.deepEqual(parseBackup(bytes).state, state);
 });
+
+test('pin is stored in optional Desktop metadata and not sent as an Android novel column', () => {
+  const state = fixture();
+  state.novels[0].desktopPinned = true;
+  const bytes = createBackup(state);
+  const zip = new AdmZip(bytes);
+  assert.equal(Object.hasOwn(JSON.parse(zip.readAsText('NovelAndChapters/7.json')), 'desktopPinned'), false);
+  assert.equal(JSON.parse(zip.readAsText('Version.json')).desktopState.pinnedNovels['7'], true);
+  assert.deepEqual(parseBackup(bytes).state, state);
+});

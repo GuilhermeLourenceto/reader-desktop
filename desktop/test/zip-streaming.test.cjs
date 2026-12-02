@@ -511,3 +511,15 @@ test('daily large-file restore avoids temporary payloads only for verified uncha
     assert.equal(payloadWrites, 2);
   } finally { mock.mock.restore(); }
 });
+
+test('streaming pin metadata round trip does not add a field to the Android record', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-pinned-backup-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new DiskFiles(path.join(root, 'content'));
+  const filename = path.join(root, 'backup.zip');
+  const state = { ...emptyState(), novels: [{ id: 2, pluginId: 'site', name: 'Pinned',
+    path: '/book', chapters: [], desktopPinned: true }] };
+  await exportBackup({ state, filename, contentDirectory: store.directory });
+  assert.equal(Object.hasOwn(JSON.parse(new AdmZip(filename).readAsText('NovelAndChapters/2.json')), 'desktopPinned'), false);
+  assert.deepEqual((await importBackup({ filename, contentDirectory: store.directory })).state.novels, state.novels);
+});

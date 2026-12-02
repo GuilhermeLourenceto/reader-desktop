@@ -37,7 +37,10 @@ const labels = [
   "Mostrar mais histórico",
   "Mostrar mais capítulos",
   "Hoje",
-  "Ontem"
+  "Ontem",
+  "Fixar obra no topo",
+  "Desafixar obra do topo",
+  "Obra fixada"
 ];
 
 test('all ten desktop languages translate the library filter and context labels', () => {
