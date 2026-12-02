@@ -75,6 +75,8 @@ A inicialização diferencia uma biblioteca ausente de uma biblioteca inacessív
 
 A escrita ZIP usa encadeamento de streams com propagação de falhas para fechar os arquivos de origem quando o destino falha; metadados limitados são lidos em um único buffer, reduzindo cópias e hashes redundantes sem remover a verificação CRC ou SHA-256 dos blobs.
 
+O caminho ZIP em streaming aceita até um milhão de entradas somadas entre o ZIP principal e os arquivos internos, com limites de metadados ajustados ao teto de heap do worker. O teto do worker varia de 512 MiB a 4 GiB conforme a memória total/limite do ambiente (não é uma reserva). JSON pequeno usa cabeçalhos ZIP64 completos sem patches individuais; o diretório central é gravado em lotes. Na importação, blobs pequenos são verificados e reutilizados sem staging individual. Obras Android fora dos favoritos são preservadas quando têm downloads, histórico, progresso ou marcadores, e as baixadas ficam acessíveis no filtro Baixadas. Capas armazenadas são exportadas com caminho relativo ao armazenamento Android, mantendo os metadados Desktop originais. Antes de exportar/restaurar, a última posição de leitura pendente é consolidada.
+
 ## Limitações conhecidas
 
 O estado React ainda mantém metadados da biblioteca em memória; `renderer.jsx` continua responsável por parte dos efeitos e pela composição do leitor. A modularização pode prosseguir em etapas pequenas, sem reescrita geral. Web Workers isolam a execução das extensões do renderer, mas não equivalem a processos com memória independente.

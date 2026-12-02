@@ -213,3 +213,31 @@ test('Desktop metadata may retain a non-library record for compatibility', async
   assert.equal(restored.state.novels.length, 1);
   assert.equal(restored.state.novels[0].inLibrary, false);
 });
+
+test('Android non-favorites with personal data survive restore but pure previews are skipped', async t => {
+  const offline = new AdmZip();
+  offline.addFile('gone/1/10/index.html', Buffer.from('<p>Saved forever</p>'));
+  const input = fixture(t, {
+    'Version.json': manifest({ library: true, settings: false, plugins: false, downloadedFiles: true }),
+    'NovelAndChapters/1.json': { id: 1, pluginId: 'gone', path: '/archived', name: 'Offline archive',
+      inLibrary: false, chapters: [{ id: 10, path: '/ch', name: 'Saved', isDownloaded: true, progress: 52 }] },
+    'NovelAndChapters/2.json': { id: 2, pluginId: 'gone', path: '/preview', name: 'Preview',
+      inLibrary: false, chapters: [{ id: 20, path: '/preview-ch', name: 'Not read' }] },
+    'NovelAndChapters/3.json': { id: 3, pluginId: 'gone', path: '/history', name: 'History',
+      inLibrary: false, chapters: [{ id: 30, path: '/history-ch', name: 'Read', readTime: '2026-11-01T00:00:00Z' }] },
+    'Category.json': [],
+    'novel-files.zip': offline.toBuffer(),
+  });
+  const { parseBackup } = require('../dist/backup.cjs');
+  const parsed = parseBackup(fs.readFileSync(input.filename));
+  assert.deepEqual(parsed.state.novels.map(n => n.id), [1, 3]);
+  const restored = await importBackup(input);
+  assert.deepEqual(restored.state.novels.map(n => n.id), [1, 3]);
+  assert.equal(restored.state.novels[0].inLibrary, false);
+  const { next } = planRestore(currentState(), restored);
+  const archived = next.novels.find(n => n.path === '/archived');
+  assert.equal(archived.chapters[0].isDownloaded, true);
+  assert.equal(archived.chapters[0].progress, 52);
+  const ref = next.files['Novels/gone/' + archived.id + '/' + archived.chapters[0].id + '/index.html'];
+  assert.equal(fs.readFileSync(path.join(input.contentDirectory, ref.slice(6)), 'utf8'), '<p>Saved forever</p>');
+});

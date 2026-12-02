@@ -185,16 +185,30 @@ function parseBackupEntries(
         throw new Error('Novel inválida no backup');
       safePath(novel.pluginId);
       ids.add(novel.id);
-      // Android backs up every novel record in its database, including
-      // browsing/cache entries that were never added to the library. Keep
-      // Reader Desktop archives lossless, but restore only Android books
-      // whose inLibrary flag is not explicitly false.
-      if (version.desktopState !== undefined || novel.inLibrary !== false) {
+      // Android backs up its entire Novel table. A non-favorite can
+      // still be personal data (offline download, bookmark or history).
+      // Skip only unmarked browsing cache, never an explicit acquisition.
+      const hasPersonalData = novel.isLocal === true ||
+        novel.chapters.some(chapter => chapter && (
+          chapter.isDownloaded === true || chapter.isDownloaded === 1 ||
+          chapter.bookmark === true || chapter.bookmark === 1 ||
+          Boolean(chapter.readTime) || Number(chapter.progress) > 0 ||
+          Number(chapter.timeSpent) > 0 || chapter.unread === false));
+      if (version.desktopState !== undefined || novel.inLibrary !== false || hasPersonalData) {
         const originals = version.desktopState?.originalGenres;
         const genres = originals && Object.hasOwn(originals, String(novel.id))
           ? originals[novel.id] : undefined;
-        state.novels.push(Array.isArray(genres) && genres.every(value => typeof value === 'string')
-          ? { ...novel, genres } : novel);
+        let retained = Array.isArray(genres) && genres.every(value => typeof value === 'string')
+          ? { ...novel, genres } : novel;
+        const covers = version.desktopState?.originalCovers;
+        const cover = covers && Object.hasOwn(covers, String(novel.id)) ? covers[novel.id] : undefined;
+        if (cover && (cover.present === false ||
+          (cover.present === true && (cover.value === null || typeof cover.value === 'string')))) {
+          retained = { ...retained };
+          if (cover.present) retained.cover = cover.value;
+          else delete retained.cover;
+        }
+        state.novels.push(retained);
       }
     }
     // AdmZip lists NovelAndChapters/*.json by ZIP filename, so without an
@@ -301,10 +315,28 @@ function desktopGenreOverrides(novels) {
   return Object.fromEntries(novels.filter(novel => Array.isArray(novel.genres))
     .map(novel => [novel.id, novel.genres]));
 }
-function androidNovelRecord(novel) {
-  return Array.isArray(novel.genres)
-    ? { ...novel, genres: novel.genres.join(', ') }
-    : novel;
+// Android's restoreData treats a non-HTTP cover as a path relative to
+// its own app storage. Use the current logical ID whenever cover bytes
+// are actually in the backup, even if Desktop kept an old URI or no URI.
+function androidCover(novel, files) {
+  const local = 'Novels/' + novel.pluginId + '/' + novel.id + '/cover.png';
+  return Object.hasOwn(files, 'Covers/' + novel.id) || Object.hasOwn(files, local)
+    ? '/' + local : novel.cover;
+}
+function desktopCoverOverrides(novels, files) {
+  const overrides = [];
+  for (const novel of novels) {
+    if (androidCover(novel, files) !== novel.cover)
+      overrides.push([novel.id, { present: Object.hasOwn(novel, 'cover') && novel.cover !== undefined,
+        value: novel.cover ?? null }]);
+  }
+  return Object.fromEntries(overrides);
+}
+function androidNovelRecord(novel, files = {}) {
+  let record = novel;
+  if (Array.isArray(novel.genres)) record = { ...record, genres: novel.genres.join(', ') };
+  const cover = androidCover(novel, files);
+  return cover === novel.cover ? record : { ...record, cover };
 }
 function createBackup(state, { downloadedFiles = true } = {}) {
   const bytes = value =>
@@ -351,6 +383,7 @@ function createBackup(state, { downloadedFiles = true } = {}) {
       progressUnit: state.progressUnit || 'percent',
       originalSettings: state.settings,
       originalGenres: desktopGenreOverrides(state.novels),
+      originalCovers: desktopCoverOverrides(state.novels, files),
     },
     desktopNovelCount: state.novels.length,
     // Backwards-compatible, optional metadata. Preserve exactly the user's
@@ -360,7 +393,7 @@ function createBackup(state, { downloadedFiles = true } = {}) {
   zip.addFile(`${BackupEntryName.NOVEL_AND_CHAPTERS}/`, Buffer.alloc(0));
   for (const novel of state.novels)
     addJSON(`${BackupEntryName.NOVEL_AND_CHAPTERS}/${novel.id}.json`, {
-      ...androidNovelRecord(novel),
+      ...androidNovelRecord(novel, files),
       chapters: novel.chapters.map(chapter => {
         const saved = chapter.desktopProgressUnit
           ? { ...chapter, progress: chapterPercent(chapter), desktopProgressUnit: 'percent' }
@@ -401,4 +434,4 @@ function createBackup(state, { downloadedFiles = true } = {}) {
   return result;
 }
 module.exports = { safePath, emptyState, parseBackup, parseBackupEntries, createBackup,
-  desktopGenreOverrides, androidNovelRecord };
+  desktopGenreOverrides, desktopCoverOverrides, androidNovelRecord };

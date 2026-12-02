@@ -2,22 +2,30 @@
 // Never materialize the archive or the downloaded chapter collection in RAM.
 const fs = require('node:fs');
 const os = require('node:os');
+const { getHeapStatistics } = require('node:v8');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { randomUUID, createHash } = require('node:crypto');
 const { Readable, Transform, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const unzipper = require('unzipper');
-const { safePath, parseBackupEntries, desktopGenreOverrides, androidNovelRecord } = require('./backup.cjs');
+const { safePath, parseBackupEntries, desktopGenreOverrides, desktopCoverOverrides, androidNovelRecord } = require('./backup.cjs');
 const { validateState, DiskFiles } = require('./storage.cjs');
 const { toAndroidPreferences } = require('./state/backupPreferences.cjs');
 const { chapterPercent } = require('./domain/novels.cjs');
 const { BackupEntryName, ZipBackupName } = require('../vendor/lnreader/src/services/backup/types.ts');
 const { resolveBackupOptions } = require('../vendor/lnreader/src/services/backup/options.ts');
 
-const MAX_ENTRIES = 100000;
-const MAX_METADATA_ENTRY = 128 * 1024 * 1024;
-const MAX_METADATA_TOTAL = 384 * 1024 * 1024;
+// Count all members across the LNReader wrapper and nested ZIPs, not
+// just novels. 80k novels with a cover and a chapter already exceed 100k.
+// Retain a finite cap on adversarial central directories; payload bytes
+// remain streamed and do not have a global archive-size cap.
+const MAX_ENTRIES = 1_000_000;
+const MiB = 1024 * 1024;
+const heapLimit = getHeapStatistics().heap_size_limit;
+const MAX_METADATA_ENTRY = Math.max(128 * MiB, Math.min(256 * MiB, Math.floor(heapLimit / 12)));
+const MAX_METADATA_TOTAL = Math.max(384 * MiB, Math.min(1536 * MiB, Math.floor(heapLimit / 3)));
+const SMALL_ENTRY = 256 * 1024;
 const ALREADY_COMPRESSED = /\.(?:png|jpe?g|gif|webp|avif|heic|woff2?|mp3|m4a|ogg|mp4|webm|pdf|zip|epub|gz)$/i;
 // The Linux FUSE filesystem type (rclone, SSHFS, etc). ZIP central-directory
 // reads cause many remote seeks; one sequential copy is substantially faster.
@@ -77,13 +85,14 @@ class ZipWriter {
       written += result.bytesWritten;
     }
   }
-  async add(name, openSource, compressed = false, expectedHash, progress = () => {}) {
+  entryTitle(name) {
     safePath(name);
     const title = Buffer.from(name, 'utf8');
     if (title.length > 65535 || this.entries.length >= MAX_ENTRIES)
       throw new Error('Arquivo ZIP excede o limite de entradas ou nome');
-    const offset = this.offset;
-    const method = compressed ? 8 : 0;
+    return title;
+  }
+  localHeader(title, method, crc = 0, plain = 0, packed = 0) {
     // ZIP64 local header avoids pre-buffering even for files larger than 4 GiB.
     const header = Buffer.alloc(30 + title.length + 20);
     header.writeUInt32LE(0x04034b50, 0);
@@ -97,7 +106,32 @@ class ZipWriter {
     title.copy(header, 30);
     header.writeUInt16LE(1, 30 + title.length);
     header.writeUInt16LE(16, 32 + title.length);
-    await this.write(header);
+    header.writeUInt32LE(crc >>> 0, 14);
+    header.writeBigUInt64LE(BigInt(plain), 34 + title.length);
+    header.writeBigUInt64LE(BigInt(packed), 42 + title.length);
+    return header;
+  }
+  // Thousands of small per-novel JSON entries do not need a new stream,
+  // two random header patches or a separate asynchronous compression job.
+  // This runs in the backup worker; only bounded small buffers use it.
+  async addBuffer(name, bytes, compressed = false, progress = () => {}) {
+    if (bytes.length > SMALL_ENTRY)
+      return this.add(name, () => Readable.from([bytes]), compressed, undefined, progress);
+    const title = this.entryTitle(name);
+    const offset = this.offset;
+    const method = compressed ? 8 : 0;
+    const payload = compressed ? zlib.deflateRawSync(bytes) : bytes;
+    const crc = zlib.crc32(bytes) >>> 0;
+    const header = this.localHeader(title, method, crc, bytes.length, payload.length);
+    await this.write(Buffer.concat([header, payload]));
+    this.entries.push({ title, offset, crc, plain: bytes.length, packed: payload.length, method });
+    progress(bytes.length);
+  }
+  async add(name, openSource, compressed = false, expectedHash, progress = () => {}) {
+    const title = this.entryTitle(name);
+    const offset = this.offset;
+    const method = compressed ? 8 : 0;
+    await this.write(this.localHeader(title, method));
     let crc = 0, plain = 0, packed = 0;
     // Only content-addressed blobs require SHA-256. Metadata and nested
     // ZIP containers already have a CRC and need no redundant second hash.
@@ -141,6 +175,7 @@ class ZipWriter {
   }
   async finish() {
     const start = this.offset;
+    let batch = [], batchBytes = 0;
     for (const entry of this.entries) {
       const header = Buffer.alloc(46 + entry.title.length + 28);
       header.writeUInt32LE(0x02014b50, 0);
@@ -161,8 +196,15 @@ class ZipWriter {
       header.writeBigUInt64LE(BigInt(entry.plain), index + 4);
       header.writeBigUInt64LE(BigInt(entry.packed), index + 12);
       header.writeBigUInt64LE(BigInt(entry.offset), index + 20);
-      await this.write(header);
+      batch.push(header);
+      batchBytes += header.length;
+      if (batchBytes >= SMALL_ENTRY) {
+        await this.write(Buffer.concat(batch, batchBytes));
+        batch = [];
+        batchBytes = 0;
+      }
     }
+    if (batchBytes) await this.write(Buffer.concat(batch, batchBytes));
     const centralSize = this.offset - start;
     const zip64Offset = this.offset;
     const end64 = Buffer.alloc(56);
@@ -211,9 +253,12 @@ function sourceOf(files, value) {
   };
 }
 
-async function addJson(zip, name, data, progress) {
+async function addJson(zip, name, data, progress, budget) {
   const bytes = Buffer.from(JSON.stringify(data));
-  await zip.add(name, () => Readable.from([bytes]), true, undefined, progress);
+  budget.total += bytes.length;
+  if (bytes.length > MAX_METADATA_ENTRY || budget.total > MAX_METADATA_TOTAL)
+    throw new Error('Metadados grandes demais para serem processados com segurança');
+  await zip.addBuffer(name, bytes, true, progress);
 }
 
 const canRetryWithoutStaging = error => ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error?.code);
@@ -277,8 +322,10 @@ async function exportBackupAttempt({ state, contentDirectory, filename, includeD
     const novelZip = includeDownloads
       ? await nested('Novels/', ZipBackupName.NOVEL_FILES) : null;
     const zip = await new ZipWriter(stagedZip).open();
+    const metadataBudget = { total: 0 };
+    const addMetadata = (name, value) => addJson(zip, name, value, progress, metadataBudget);
     try {
-      await addJson(zip, BackupEntryName.VERSION, {
+      await addMetadata(BackupEntryName.VERSION, {
         appVersion: require('../package.json').version,
         formatVersion: 2,
         sections: resolveBackupOptions({ downloadedFiles: includeDownloads }),
@@ -288,10 +335,11 @@ async function exportBackupAttempt({ state, contentDirectory, filename, includeD
           progressUnit: state.progressUnit || 'percent',
           originalSettings: state.settings,
           originalGenres: desktopGenreOverrides(state.novels),
+          originalCovers: desktopCoverOverrides(state.novels, state.files),
         },
         desktopNovelCount: state.novels.length,
         desktopNovelOrder: state.novels.map(novel => novel.id),
-      }, progress);
+      });
       for (const novel of state.novels) {
         const chapters = novel.chapters.map(chapter => {
           const converted = chapter.desktopProgressUnit
@@ -300,14 +348,13 @@ async function exportBackupAttempt({ state, contentDirectory, filename, includeD
           return includeDownloads ? converted : { ...converted, isDownloaded: false,
             desktopAssetsCached: false };
         });
-        await addJson(zip, 'NovelAndChapters/' + novel.id + '.json',
-          { ...androidNovelRecord(novel), chapters }, progress);
+        await addMetadata('NovelAndChapters/' + novel.id + '.json',
+          { ...androidNovelRecord(novel, state.files), chapters });
         if (++count > MAX_ENTRIES) throw new Error('Backup contém entradas demais');
       }
-      await addJson(zip, BackupEntryName.CATEGORY, state.categories, progress);
-      await addJson(zip, BackupEntryName.SETTING,
-         toAndroidPreferences(state.settings), progress);
-      await addJson(zip, BackupEntryName.PLUGIN_METADATA, state.plugins, progress);
+      await addMetadata(BackupEntryName.CATEGORY, state.categories);
+      await addMetadata(BackupEntryName.SETTING, toAndroidPreferences(state.settings));
+      await addMetadata(BackupEntryName.PLUGIN_METADATA, state.plugins);
       await zip.add(ZipBackupName.PLUGINS, () => fs.createReadStream(pluginZip),
         false, undefined, progress);
       await fs.promises.unlink(pluginZip);
@@ -357,7 +404,7 @@ function inspect(directory, budget) {
   const files = new Map();
   for (const entry of directory.files) {
     safePath(entry.path);
-    if (++budget.count > MAX_ENTRIES) throw new Error('Backup contém mais de 100000 entradas');
+    if (++budget.count > MAX_ENTRIES) throw new Error('Backup contém mais de 1000000 entradas');
     if (entry.type === 'Directory' || entry.path.endsWith('/')) continue;
     if (files.has(entry.path)) throw new Error('Backup contém arquivos duplicados');
     if (!Number.isSafeInteger(entry.uncompressedSize) ||
@@ -542,22 +589,46 @@ async function importBackup({
     const libraryNovelKeys = new Set(restored.state.novels.map(novel =>
       novel.pluginId + '/' + novel.id));
     const libraryNovelIds = new Set(restored.state.novels.map(novel => novel.id));
+    // During repeated daily imports, small identical HTML, covers and
+    // plugin files can be CRC-verified and reused without writing a temp
+    // file first. Large payloads still use bounded disk streams.
+    const contentStore = new DiskFiles(contentDirectory);
+    const verifiedHashes = new Set();
     const store = async (name, entry) => {
       safePath(name);
+      if (entry.uncompressedSize <= SMALL_ENTRY) {
+        const bytes = await copyEntry(entry, null, SMALL_ENTRY, progress, true);
+        const hash = createHash('sha256').update(bytes).digest('hex');
+        if (!verifiedHashes.has(hash)) {
+          let existed = true;
+          try { fs.statSync(path.join(contentDirectory, hash)); }
+          catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            existed = false;
+          }
+          contentStore.write(bytes);
+          if (!existed) importedNewHashes.add(hash);
+          verifiedHashes.add(hash);
+        }
+        restored.state.files[name] = '@file:' + hash;
+        return;
+      }
       const tmp = path.join(workspace, randomUUID());
       const hash = await copyEntry(entry, tmp, Number.MAX_SAFE_INTEGER, progress);
       const target = path.join(contentDirectory, hash);
       // Re-importing an identical immutable object must not overwrite it.
       // This also keeps its mtime stable and avoids touching shared chapters.
-      let alreadyPresent = false;
-      let existedBefore = false;
-      try {
-        const existing = createHash('sha256');
-        for await (const chunk of fs.createReadStream(target)) existing.update(chunk);
-        existedBefore = true;
-        alreadyPresent = existing.digest('hex') === hash;
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+      let alreadyPresent = verifiedHashes.has(hash);
+      let existedBefore = alreadyPresent;
+      if (!alreadyPresent) {
+        try {
+          const existing = createHash('sha256');
+          for await (const chunk of fs.createReadStream(target)) existing.update(chunk);
+          existedBefore = true;
+          alreadyPresent = existing.digest('hex') === hash;
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
       }
       if (alreadyPresent) {
         await fs.promises.unlink(tmp);
@@ -565,6 +636,7 @@ async function importBackup({
         await fs.promises.rename(tmp, target);
         if (!existedBefore) importedNewHashes.add(hash);
       }
+      verifiedHashes.add(hash);
       restored.state.files[name] = '@file:' + hash;
     };
     const importArchive = async (archive, base) => {
@@ -614,4 +686,4 @@ async function importBackup({
   }
 }
 
-module.exports = { ZipWriter, exportBackup, importBackup };
+module.exports = { ZipWriter, exportBackup, importBackup, MAX_ENTRIES };

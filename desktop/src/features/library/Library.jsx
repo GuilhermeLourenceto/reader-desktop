@@ -29,9 +29,13 @@ export default function Library({
   const filterButton = useRef(null);
   const searchInput = useRef(null);
   const lastSelectedId = useRef(null);
+  const downloadedOnly = !!settings.desktopDownloadedOnly || filter === 'downloaded';
+  // A downloaded book removed from favorites is still part of the user's
+  // offline archive. Keep it reachable through the explicit downloads filter.
   const books = useMemo(
-    () => novels.filter((book) => book.inLibrary),
-    [novels],
+    () => novels.filter((book) => book.inLibrary ||
+      (downloadedOnly && book.chapters?.some(chapter => chapter.isDownloaded))),
+    [novels, downloadedOnly],
   );
   const categorySets = useMemo(
     () => new Map(categories.map((item) => [String(item.id), new Set(item.novelIds)])),
@@ -51,7 +55,6 @@ export default function Library({
   const visible = useMemo(() => {
     const term = query.toLowerCase();
     const categoryIds = categorySets.get(category);
-    const downloadedOnly = !!settings.desktopDownloadedOnly || filter === 'downloaded';
     const matches = books.filter((book) =>
       (!downloadedOnly || book.chapters?.some((chapter) => chapter.isDownloaded)) &&
       (filter !== 'unread' ||
@@ -66,7 +69,7 @@ export default function Library({
     if (sort === 'name-desc') ordered.sort((a, b) => b.name.localeCompare(a.name));
     if (sort === 'chapters-desc') ordered.sort((a, b) => (b.chapters?.length || 0) - (a.chapters?.length || 0));
     return ordered;
-  }, [books, category, categorySets, filter, query, settings.desktopDownloadedOnly, sort]);
+  }, [books, category, categorySets, filter, query, downloadedOnly, sort]);
   const scrollToStart = () => scrollContainerRef?.current?.scrollTo({ top: 0 });
   const changeStatus = (value) => {
     setFilter(value === 'unread' ? 'unread' : 'all');

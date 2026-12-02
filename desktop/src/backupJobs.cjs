@@ -1,11 +1,19 @@
 const { Worker } = require('node:worker_threads');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 
 let activeJobs = 0;
 function isBackupJobActive() { return activeJobs > 0; }
 
 const exportDestinations = new Set();
+
+// V8's old-generation ceiling is not a memory reservation. Scale it with
+// the machine rather than forcing a 1 GiB worker on every large library.
+function backupHeapMiB(total = os.totalmem(), constrained = process.constrainedMemory?.() || 0) {
+  const bytes = constrained > 0 ? Math.min(total, constrained) : total;
+  return Math.max(512, Math.min(4096, Math.floor(bytes / (4 * 1024 * 1024))));
+}
 
 function destinationKey(filename) {
   const absolute = path.resolve(filename);
@@ -22,7 +30,7 @@ function backupJob(input) {
     }
     const worker = new Worker(path.join(__dirname, 'backup-worker.cjs'), {
       workerData: input,
-      resourceLimits: { maxOldGenerationSizeMb: 1024 },
+      resourceLimits: { maxOldGenerationSizeMb: backupHeapMiB() },
     });
     activeJobs++;
     if (destination) exportDestinations.add(destination);
@@ -66,4 +74,4 @@ function backupJob(input) {
     });
   });
 }
-module.exports = { backupJob, isBackupJobActive };
+module.exports = { backupJob, isBackupJobActive, backupHeapMiB };

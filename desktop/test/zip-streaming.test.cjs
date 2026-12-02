@@ -427,3 +427,52 @@ test('ZIP destination write failure destroys upstream streams without publishing
     assert.equal(input.destroyed, true);
   } finally { await writer.abort(); }
 });
+
+test('bounded ZIP buffer path is readable by both legacy and streaming readers', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-fast-json-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const filename = path.join(root, 'buffer.zip');
+  const writer = await new ZipWriter(filename).open();
+  const unicode = Buffer.from(JSON.stringify({ title: '日本語 português 😀' }));
+  await writer.addBuffer('novel.json', unicode, true);
+  await writer.addBuffer('empty.txt', Buffer.alloc(0), false);
+  await writer.addBuffer('large.txt', Buffer.alloc(300 * 1024, 65), true);
+  await writer.finish();
+  const zip = new AdmZip(filename);
+  assert.deepEqual(zip.getEntry('novel.json').getData(), unicode);
+  assert.equal(zip.getEntry('empty.txt').getData().length, 0);
+  assert.equal(zip.getEntry('large.txt').getData().length, 300 * 1024);
+});
+test('small identical offline blobs are verified without creating extracted temporary files', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-small-repeat-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new DiskFiles(path.join(root, 'content'));
+  const data = Buffer.from('<p>Offline</p>');
+  const ref = store.write(data);
+  const filename = path.join(root, 'backup.zip');
+  const state = { ...emptyState(), files: { 'Plugins/site/index.js': ref, 'Plugins/site/extra.js': ref } };
+  await exportBackup({ state, filename, contentDirectory: store.directory });
+  const original = fs.createWriteStream;
+  let temporaryPayloads = 0;
+  const mock = t.mock.method(fs, 'createWriteStream', (name, ...args) => {
+    if (/^[a-f0-9-]{36}$/i.test(path.basename(name))) temporaryPayloads++;
+    return original(name, ...args);
+  });
+  try {
+    const restored = await importBackup({ filename, contentDirectory: store.directory });
+    assert.deepEqual(restored.state.files, state.files);
+    assert.deepEqual(restored.newBlobHashes, []);
+    assert.equal(temporaryPayloads, 0);
+  } finally { mock.mock.restore(); }
+});
+test('local cover uses Android storage-relative path while Desktop keeps its exact metadata', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-cover-uri-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new DiskFiles(path.join(root, 'content'));
+  const filename = path.join(root, 'backup.zip');
+  const state = { ...emptyState(), novels: [{ id: 5, pluginId: 'site', name: 'Book', path: '/book', chapters: [] }],
+    files: { 'Covers/5': store.write(Buffer.from('cover')) } };
+  await exportBackup({ state, filename, contentDirectory: store.directory });
+  assert.equal(JSON.parse(new AdmZip(filename).readAsText('NovelAndChapters/5.json')).cover, '/Novels/site/5/cover.png');
+  assert.deepEqual((await importBackup({ filename, contentDirectory: store.directory })).state.novels, state.novels);
+});

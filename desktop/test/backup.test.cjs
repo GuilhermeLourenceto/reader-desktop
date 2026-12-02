@@ -501,3 +501,11 @@ test('export projects genre arrays into Android text while preserving exact Desk
   assert.equal(JSON.parse(zip.readAsText('NovelAndChapters/7.json')).genres, 'Action, Slice of Life, A, B');
   assert.deepEqual(parseBackup(zip.toBuffer()).state.novels[0].genres, state.novels[0].genres);
 });
+
+test('legacy export makes a cached cover portable without altering original Desktop metadata', () => {
+  const state = fixture();
+  state.novels[0].cover = 'file:///old-device/Novels/test/99/cover.png';
+  const bytes = createBackup(state);
+  assert.equal(JSON.parse(new AdmZip(bytes).readAsText('NovelAndChapters/7.json')).cover, '/Novels/test/7/cover.png');
+  assert.deepEqual(parseBackup(bytes).state, state);
+});

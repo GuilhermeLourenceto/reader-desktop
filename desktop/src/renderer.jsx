@@ -362,6 +362,7 @@ function App() {
     return clearChromeTimer;
   }, [view, chapterId, preferences.desktopReaderAutoHide]);
   const persistNow = async () => {
+    flushProgress();
     clearTimeout(saveTimer.current);
     await window.desktop.save(snapshot(current.current));
   };
@@ -1331,7 +1332,11 @@ function App() {
             onChooseBackupFolder={() => window.desktop.chooseBackupDirectory()}
             onBackup={(includeDownloads = true) =>
               run(async () => {
-                await persistNow();
+                // The backup IPC already saves its input before opening
+                // the dialog. Avoid writing a huge library twice, and
+                // capture the last reading event before taking the snapshot.
+                flushProgress();
+                clearTimeout(saveTimer.current);
                 const exported = await window.desktop.backup(
                   snapshot(current.current), includeDownloads,
                 );

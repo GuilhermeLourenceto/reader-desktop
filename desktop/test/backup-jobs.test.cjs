@@ -65,3 +65,14 @@ test('failed workers keep their destination reserved until exit; other destinati
   workers[2].emit('exit', 0);
   assert.equal(await next, 3);
 });
+
+test('backup worker ceiling scales with total and constrained memory without reserving RAM', t => {
+  const { backupHeapMiB } = fixture(t);
+  const GiB = 1024 ** 3;
+  assert.equal(backupHeapMiB(2 * GiB, 0), 512);
+  assert.equal(backupHeapMiB(4 * GiB, 0), 1024);
+  assert.equal(backupHeapMiB(12 * GiB, 0), 3072);
+  assert.equal(backupHeapMiB(16 * GiB, 0), 4096);
+  assert.equal(backupHeapMiB(64 * GiB, 0), 4096);
+  assert.equal(backupHeapMiB(16 * GiB, 4 * GiB), 1024);
+});

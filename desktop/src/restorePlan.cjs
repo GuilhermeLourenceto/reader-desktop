@@ -14,9 +14,14 @@ function rewriteOfflineReferences(html, replacements) {
 }
 
 function allocateIds(existing, incoming) {
-  const used = new Set(existing.filter(Number.isSafeInteger));
+  const used = new Set();
   let next = 1;
-  for (const id of [...existing, ...incoming])
+  for (const id of existing) {
+    if (!Number.isSafeInteger(id)) continue;
+    used.add(id);
+    next = Math.max(next, id + 1);
+  }
+  for (const id of incoming)
     if (Number.isSafeInteger(id)) next = Math.max(next, id + 1);
   return preferred => {
     if (Number.isSafeInteger(preferred) && preferred >= 0 && !used.has(preferred)) {
@@ -28,6 +33,11 @@ function allocateIds(existing, incoming) {
     used.add(next);
     return next++;
   };
+}
+
+function* chapterIdsOf(novels) {
+  for (const novel of novels)
+    for (const chapter of novel.chapters) yield chapter.id;
 }
 
 function planRestore(current, restored, importFiles = files => files,
@@ -49,8 +59,7 @@ function planRestore(current, restored, importFiles = files => files,
     const allocateNovel = allocateIds(
       current.novels.map(n => n.id), backup.novels.map(n => n.id));
     const allocateChapter = allocateIds(
-      current.novels.flatMap(n => n.chapters.map(c => c.id)),
-      backup.novels.flatMap(n => n.chapters.map(c => c.id)));
+      chapterIdsOf(current.novels), chapterIdsOf(backup.novels));
     const novels = [...current.novels];
     const positions = new Map(novels.map((novel, i) => [novel.id, i]));
     const bySource = new Map(novels.map(n => [JSON.stringify([n.pluginId, n.path]), n]));
@@ -70,7 +79,11 @@ function planRestore(current, restored, importFiles = files => files,
         const old = oldChapters.get(chapter.path);
         const chapterId = old ? old.id : allocateChapter(chapter.id);
         const merged = { ...old, ...chapter, id: chapterId };
-        if (old) localChapters.set(`Novels/${novel.pluginId}/${id}/${chapterId}/index.html`, old);
+        if (old) {
+          const key = `Novels/${novel.pluginId}/${id}/${chapterId}/index.html`;
+          if (old.isDownloaded === true || Object.hasOwn(current.files, key))
+            localChapters.set(key, old);
+        }
         if (old?.novelId != null || chapter.novelId != null) merged.novelId = id;
         chapters.push(merged);
         chapterIds.set(chapter.id, chapterId);
@@ -226,22 +239,18 @@ function planRestore(current, restored, importFiles = files => files,
   }
 
   if (restoreLibrary) {
-    const oldDownloaded = new Map(current.novels.flatMap(novel =>
-      novel.chapters.map(chapter => [
-        novel.pluginId + '/' + novel.id + '/' + chapter.id,
-        chapter.isDownloaded === true,
-      ])));
+    // Only matched chapters with a local download/file need an old
+    // metadata reference. Unmatched local chapters already carry their flags.
     next.novels = next.novels.map(novel => ({
       ...novel,
       chapters: novel.chapters.map(chapter => {
         const key = 'Novels/' + novel.pluginId + '/' + novel.id + '/' +
           chapter.id + '/index.html';
         const present = Object.hasOwn(next.files, key);
-        const oldDownloadedKey = novel.pluginId + '/' + novel.id + '/' + chapter.id;
-        const downloaded = present && (chapter.isDownloaded === true ||
-          oldDownloaded.get(oldDownloadedKey) === true);
-        const result = { ...chapter, isDownloaded: downloaded };
         const local = localChapters.get(key);
+        const downloaded = present && (chapter.isDownloaded === true ||
+          local?.isDownloaded === true);
+        const result = { ...chapter, isDownloaded: downloaded };
         // Completeness belongs to the HTML actually retained, not the
         // metadata of another revision. Preserve the legacy absent flag.
         if (local && present && !replacedHtml.has(key)) {
