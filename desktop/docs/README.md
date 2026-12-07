@@ -1,6 +1,6 @@
 # Documentação do Reader Desktop
 
-Este índice reúne os guias de uso, desenvolvimento e validação do Reader Desktop. A versão declarada no código é **0.4.7 Beta**. Consulte o [histórico de versões](../CHANGELOG.md).
+Este índice reúne os guias de uso, desenvolvimento e validação do Reader Desktop. A versão declarada no código é **0.4.8 Beta**. Consulte o [histórico de versões](../CHANGELOG.md).
 
 ## Para quem quer usar o aplicativo
 

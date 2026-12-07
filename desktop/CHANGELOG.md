@@ -1,5 +1,17 @@
 # Histórico de versões
 
+## 0.4.8 Beta — grandes bibliotecas, backups e sincronização Android
+
+- Backups ZIP64 em fluxo com até um milhão de entradas, limites de metadados ajustados à memória e suporte a bibliotecas extensas, sem reintroduzir o limite total de 512 MiB.
+- Importações e exportações mais eficientes: leitura antecipada limitada, cache de pequenos arquivos, transferências sequenciais maiores e reaproveitamento de conteúdo verificado sem regravar arquivos idênticos.
+- Preservação de obras fora da biblioteca, conteúdo offline e referências de imagens, inclusive sem a fonte instalada; melhorias nas restaurações repetidas e exportações somente de metadados.
+- Melhor compatibilidade com LNReader Android: preservação de preferências válidas e de campos complementares em backups parciais, exportação de gêneros no formato nativo e tratamento de capas e plugins legados.
+- Melhor suporte a unidades removíveis, pastas de rede e volumes montados; cópia temporária local quando adequada, recuperação de falhas de armazenamento e DNS, e correções na redefinição segura do perfil.
+- Opção de fixar obras na biblioteca e ajustes de interface.
+- Novos testes de regressão e teste de estresse ZIP64 com cenário de 80 mil obras, 480 mil capítulos e mais de 3 GiB, incluindo validação independente via Java ZipFile e restauração repetida.
+
+**Status:** Beta. A execução e aprovação dos testes da versão candidata devem ser verificadas antes da distribuição.
+
 ## 0.4.7 Beta — estabilidade, desempenho e compatibilidade offline
 
 - Navegação das configurações reorganizada; redefinição segura do perfil com preservação de backups ZIP, recuperação de interrupções e limpeza das sessões isoladas de fontes.

@@ -9,7 +9,7 @@ o painel de filtros oferece ordem inversa e ordenação por nome/número.
 As opções para definir a direção
 da fonte e ler desde o início também ficam nesse painel. O código Android antigo continua acessível no histórico Git; a `main` agora contém somente o projeto Desktop.
 
-Versão declarada no código: **0.4.7 Beta (Windows e Linux)**. Ainda não foi publicada uma versão Stable. Consulte o [histórico de versões](CHANGELOG.md).
+Versão declarada no código: **0.4.8 Beta (Windows e Linux)**. Ainda não foi publicada uma versão Stable. Consulte o [histórico de versões](CHANGELOG.md).
 
 ## Capturas de tela
 
@@ -241,7 +241,7 @@ envio de corpo POST em UTF-8.
 Backups são importados e exportados por fluxo com suporte a ZIP64 (mais de 4 GiB),
 sem limite fixo de 512 MiB para o tamanho total. Permanecem as proteções contra
 caminhos perigosos, arquivos duplicados, expansão suspeita, falta de espaço em
-disco, mais de 100 mil entradas e falta de espaço para extrair os arquivos.
+disco, mais de um milhão de entradas e falta de espaço para extrair os arquivos.
 Metadados JSON são limitados separadamente para proteger a memória. Os jobs
 são executados em worker e interrompidos apenas após cinco minutos sem progresso;
 backups grandes podem demorar e ocupar espaço temporário em disco.
